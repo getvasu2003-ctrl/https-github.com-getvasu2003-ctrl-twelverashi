@@ -287,21 +287,6 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
                       </button>
                     );
                   })}
-                  <button
-                    onClick={() => {
-                      setOpenBrandStudioModal(true);
-                      setMoreMenuOpen(false);
-                    }}
-                    className="w-full px-3 py-2 rounded-xl text-xs font-bold flex items-center justify-between transition cursor-pointer text-left text-amber-800 dark:text-amber-200 bg-amber-50/80 dark:bg-amber-950/30 hover:bg-amber-100 border border-amber-200/80 dark:border-amber-800/60 mt-1"
-                  >
-                    <div className="flex items-center gap-2">
-                      <span>🎨</span>
-                      <span className="line-clamp-1">App Icons & Logo Studio</span>
-                    </div>
-                    <span className="px-1.5 py-0.2 rounded-full text-[9px] font-extrabold uppercase bg-orange-600 text-white">
-                      6 Kits
-                    </span>
-                  </button>
                 </div>
               </div>
             )}

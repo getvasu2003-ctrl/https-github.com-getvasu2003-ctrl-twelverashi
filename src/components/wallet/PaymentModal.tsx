@@ -77,6 +77,7 @@ export const PaymentModal: React.FC = () => {
   const [cashfreeError, setCashfreeError] = useState<string | null>(null);
   const [pollingActive, setPollingActive] = useState(false);
   const [gatewayConfig, setGatewayConfig] = useState<any>(null);
+  const [autoRefillEnabled, setAutoRefillEnabled] = useState(false);
 
   const pollIntervalRef = useRef<any>(null);
 
@@ -944,6 +945,27 @@ export const PaymentModal: React.FC = () => {
                     </div>
                   </div>
                 )}
+
+                {/* Auto Refill Wallet Option */}
+                <div className="p-3.5 rounded-2xl bg-orange-50/70 dark:bg-stone-800/60 border border-orange-200 dark:border-stone-700 space-y-2">
+                  <div className="flex items-center justify-between">
+                    <label className="flex items-center gap-2 text-xs font-bold text-stone-800 dark:text-stone-200 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={autoRefillEnabled}
+                        onChange={(e) => setAutoRefillEnabled(e.target.checked)}
+                        className="rounded border-stone-300 text-orange-600 focus:ring-orange-500 w-4 h-4"
+                      />
+                      <span>Enable Auto-Refill Wallet (₹500 when balance &lt; ₹50)</span>
+                    </label>
+                    <span className="text-[10px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-emerald-100 dark:bg-emerald-950 text-emerald-800 dark:text-emerald-300">
+                      SMS / WhatsApp Alert
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-stone-600 dark:text-stone-400 leading-snug">
+                    Automatically top up ₹500 via saved UPI mandate or Cashfree token when wallet balance drops below ₹50 during live calls. Instant SMS & WhatsApp notification.
+                  </p>
+                </div>
 
                 {/* Submit Payment button */}
                 <div className="space-y-2 pt-1">

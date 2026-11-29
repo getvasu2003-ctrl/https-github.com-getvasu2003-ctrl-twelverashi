@@ -259,16 +259,6 @@ export const Footer: React.FC<{ setActiveTab: (t: string) => void }> = ({ setAct
                   Astro Club VIP Membership Plans
                 </button>
               </li>
-              <li>
-                <button
-                  type="button"
-                  onClick={() => setOpenBrandStudioModal(true)}
-                  className="hover:text-orange-300 transition cursor-pointer text-amber-400 font-bold flex items-center gap-1.5"
-                >
-                  <span className="w-1.5 h-1.5 rounded-full bg-amber-400" />
-                  <span>App Icons & Brand Logo Kit (6 Samples)</span>
-                </button>
-              </li>
             </ul>
           </div>
         </div>
