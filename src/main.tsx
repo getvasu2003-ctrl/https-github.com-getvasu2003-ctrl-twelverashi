@@ -14,3 +14,22 @@ if (rootElement) {
     </StrictMode>,
   );
 }
+
+// Register PWA service worker with auto-update detection
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      reg.onupdatefound = () => {
+        const installingWorker = reg.installing;
+        if (installingWorker) {
+          installingWorker.onstatechange = () => {
+            if (installingWorker.state === 'installed' && navigator.serviceWorker.controller) {
+              console.log('New PWA update available. Refreshing...');
+              window.location.reload();
+            }
+          };
+        }
+      };
+    }).catch(console.error);
+  });
+}

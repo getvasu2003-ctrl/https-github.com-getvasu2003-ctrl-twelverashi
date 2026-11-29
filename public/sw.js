@@ -1,7 +1,7 @@
 // 12Rashi PWA Service Worker
 // Implements 'Stale-While-Revalidate' (SWR) strategy for instant loading on poor networks
 
-const CACHE_VERSION = '12rashi-v2';
+const CACHE_VERSION = '12rashi-v3';
 const STATIC_CACHE = `${CACHE_VERSION}-static`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
