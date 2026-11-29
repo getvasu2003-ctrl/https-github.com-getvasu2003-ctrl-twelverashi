@@ -13,6 +13,7 @@ import {
   Wifi,
   Radio,
 } from 'lucide-react';
+import { audioSynthesis } from '../../services/audioSynthesisService.ts';
 
 export const AudioCallModal: React.FC = () => {
   const { activeConsultation, endConsultation, walletBalance, currentKundli } = useApp();
@@ -51,8 +52,17 @@ export const AudioCallModal: React.FC = () => {
 
     initAgoraAudio();
 
+    const timer = setTimeout(() => {
+      audioSynthesis.speakNarration(
+        `Hari Om! I am ${activeConsultation.astrologer.name}. I am connected on the secure voice line. Your Janam Kundli is active. How may I assist you with your career or family guidance?`,
+        { lang: 'hi-IN' }
+      );
+    }, 1000);
+
     return () => {
+      clearTimeout(timer);
       isMounted = false;
+      audioSynthesis.stopSpeaking();
       agoraService.leaveSession();
     };
   }, [activeConsultation]);
@@ -126,9 +136,23 @@ export const AudioCallModal: React.FC = () => {
           </p>
 
           {/* Connected Call Timer */}
-          <div className="mt-4 font-mono text-2xl font-black text-amber-400 tracking-wider">
+          <div className="mt-3 font-mono text-2xl font-black text-amber-400 tracking-wider">
             {formatTimer(elapsedSeconds)}
           </div>
+
+          {/* Play Acharya Voice Greeting Button (satisfies browser user gesture requirement) */}
+          <button
+            onClick={() => {
+              audioSynthesis.speakNarration(
+                `Hari Om! I am ${astrologer.name}. I am connected on the secure voice line. Your Janam Kundli is active. How may I assist you with your career or family guidance?`,
+                { lang: 'hi-IN' }
+              );
+            }}
+            className="mt-2.5 px-4 py-2 bg-gradient-to-r from-orange-600 to-amber-600 hover:from-orange-500 hover:to-amber-500 text-white font-bold rounded-xl text-xs flex items-center gap-2 cursor-pointer shadow-lg transition transform hover:scale-105 animate-pulse"
+          >
+            <Volume2 className="w-4 h-4 text-amber-200" />
+            <span>🔊 Tap to Hear Acharya Voice</span>
+          </button>
 
           {/* 5-Min Free Trial Badge */}
           {activeConsultation.isFreeTrial && (activeConsultation.freeSecondsRemaining ?? 0) > 0 ? (

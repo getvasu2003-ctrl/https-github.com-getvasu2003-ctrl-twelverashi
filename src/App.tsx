@@ -34,6 +34,7 @@ import { LegalComplianceModal } from './components/legal/LegalComplianceModal.ts
 import { KundliPdfModal } from './components/kundli/KundliPdfModal.tsx';
 import { CustomDomainModal } from './components/domain/CustomDomainModal.tsx';
 import { PlayStoreDeployModal } from './components/deploy/PlayStoreDeployModal.tsx';
+import { VercelTroubleshootModal } from './components/deploy/VercelTroubleshootModal.tsx';
 import { UserLoginModal } from './components/auth/UserLoginModal.tsx';
 import { FamilyKundliVaultPage } from './components/family/FamilyKundliVaultPage.tsx';
 import { NumerologyPage } from './components/numerology/NumerologyPage.tsx';
@@ -62,6 +63,8 @@ const MainAppContent: React.FC = () => {
     setOpenCustomDomainModal,
     openPlayStoreModal,
     setOpenPlayStoreModal,
+    openVercelTroubleshootModal,
+    setOpenVercelTroubleshootModal,
     openLoginModal,
     setOpenLoginModal,
     openAstroProfileModal,
@@ -240,6 +243,9 @@ const MainAppContent: React.FC = () => {
 
       {/* Google Play Store Release & .AAB Packaging Center */}
       <PlayStoreDeployModal isOpen={openPlayStoreModal} onClose={() => setOpenPlayStoreModal(false)} />
+
+      {/* Vercel & GitHub Auto-Deployment Troubleshooting Guide */}
+      <VercelTroubleshootModal isOpen={openVercelTroubleshootModal} onClose={() => setOpenVercelTroubleshootModal(false)} />
 
       {/* Home Screen App Icons & Brand Logo Studio */}
       <BrandIconStudioModal />

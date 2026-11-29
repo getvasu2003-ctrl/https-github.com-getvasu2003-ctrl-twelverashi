@@ -105,35 +105,51 @@ class AudioSynthesisService {
       window.speechSynthesis.cancel();
 
       // Play introductory bell chime
-      this.playTempleBell(640, 1.2);
+      this.playTempleBell(528, 1.2);
 
-      const utterance = new SpeechSynthesisUtterance(text);
-      utterance.rate = options?.rate || 0.95; // Slightly measured, calm pandit cadence
-      utterance.pitch = options?.pitch || 0.98;
-      utterance.lang = options?.lang || 'hi-IN';
+      const doSpeak = () => {
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.rate = options?.rate || 0.95; // Slightly measured, calm pandit cadence
+        utterance.pitch = options?.pitch || 1.0;
+        utterance.lang = options?.lang || 'en-IN';
 
-      // Pick an Indian or warm voice if available
-      const voices = window.speechSynthesis.getVoices();
-      const preferredVoice = voices.find(
-        (v) =>
-          v.lang.includes('hi') ||
-          v.lang.includes('en-IN') ||
-          v.name.includes('India') ||
-          v.name.includes('Rishi') ||
-          v.name.includes('Google हिन्दी')
-      );
-      if (preferredVoice) {
-        utterance.voice = preferredVoice;
+        const voices = window.speechSynthesis.getVoices();
+        if (voices.length > 0) {
+          const preferredVoice = voices.find(
+            (v) =>
+              v.lang.includes('en') ||
+              v.lang.includes('hi') ||
+              v.name.includes('India') ||
+              v.name.includes('Google') ||
+              v.name.includes('Natural')
+          );
+          if (preferredVoice) {
+            utterance.voice = preferredVoice;
+          }
+        }
+
+        if (options?.onStart) utterance.onstart = options.onStart;
+        if (options?.onEnd) utterance.onend = options.onEnd;
+        if (options?.onBoundary) {
+          utterance.onboundary = (e) => options.onBoundary?.(e.charIndex);
+        }
+
+        this.currentUtterance = utterance;
+        window.speechSynthesis.speak(utterance);
+      };
+
+      if (window.speechSynthesis.getVoices().length === 0) {
+        window.speechSynthesis.onvoiceschanged = () => {
+          doSpeak();
+        };
+        setTimeout(() => {
+          if (!window.speechSynthesis.speaking) {
+            doSpeak();
+          }
+        }, 300);
+      } else {
+        doSpeak();
       }
-
-      if (options?.onStart) utterance.onstart = options.onStart;
-      if (options?.onEnd) utterance.onend = options.onEnd;
-      if (options?.onBoundary) {
-        utterance.onboundary = (e) => options.onBoundary?.(e.charIndex);
-      }
-
-      this.currentUtterance = utterance;
-      window.speechSynthesis.speak(utterance);
       return true;
     } catch {
       return false;

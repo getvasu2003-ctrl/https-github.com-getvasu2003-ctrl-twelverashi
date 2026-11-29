@@ -18,7 +18,9 @@ import {
   Code,
   Check,
   Key,
+  GitBranch,
 } from 'lucide-react';
+import { useApp } from '../../context/AppContext.tsx';
 
 interface PlayStoreDeployModalProps {
   isOpen: boolean;
@@ -59,6 +61,7 @@ export const PlayStoreDeployModal: React.FC<PlayStoreDeployModalProps> = ({
   isOpen,
   onClose,
 }) => {
+  const { setOpenVercelTroubleshootModal } = useApp();
   const [activeTab, setActiveTab] = useState<'autofetch' | 'readiness' | 'bundle' | 'signing' | 'listing' | 'policies'>('autofetch');
   const [copiedKey, setCopiedKey] = useState<string | null>(null);
 
@@ -245,12 +248,25 @@ Customer Grievance Redressal available 24/7.`,
               </p>
             </div>
           </div>
-          <button
-            onClick={onClose}
-            className="p-2 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800 transition cursor-pointer"
-          >
-            <X className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={() => {
+                onClose();
+                setOpenVercelTroubleshootModal(true);
+              }}
+              className="px-3 py-1.5 rounded-xl bg-orange-600/90 hover:bg-orange-600 text-white font-bold text-xs flex items-center gap-1.5 transition cursor-pointer shadow-xs"
+              title="Fix Vercel / GitHub auto-deployment issues"
+            >
+              <GitBranch className="w-3.5 h-3.5" />
+              <span>Vercel / GitHub Fix Guide</span>
+            </button>
+            <button
+              onClick={onClose}
+              className="p-2 text-stone-400 hover:text-white rounded-lg hover:bg-stone-800 transition cursor-pointer"
+            >
+              <X className="w-5 h-5" />
+            </button>
+          </div>
         </div>
 
         {/* Navigation Tabs */}

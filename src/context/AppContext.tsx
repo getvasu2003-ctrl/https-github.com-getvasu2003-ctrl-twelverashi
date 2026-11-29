@@ -142,6 +142,8 @@ interface AppContextType {
   setOpenLuckyWheel: (open: boolean) => void;
   openLiveStream: boolean;
   setOpenLiveStream: (open: boolean) => void;
+  openVercelTroubleshootModal: boolean;
+  setOpenVercelTroubleshootModal: (open: boolean) => void;
   astrologers: Astrologer[];
 
   // Lentlo Features & Family Kundli Vault (Up to 10)
@@ -697,6 +699,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [openTatkalModal, setOpenTatkalModal] = useState<boolean>(false);
   const [openCustomDomainModal, setOpenCustomDomainModal] = useState<boolean>(false);
   const [openPlayStoreModal, setOpenPlayStoreModal] = useState<boolean>(false);
+  const [openVercelTroubleshootModal, setOpenVercelTroubleshootModal] = useState<boolean>(false);
   const [openBrandStudioModal, setOpenBrandStudioModal] = useState<boolean>(() => {
     if (typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
@@ -2054,6 +2057,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setOpenCustomDomainModal,
         openPlayStoreModal,
         setOpenPlayStoreModal,
+        openVercelTroubleshootModal,
+        setOpenVercelTroubleshootModal,
         openBrandStudioModal,
         setOpenBrandStudioModal,
         activeLogoPreset,
