@@ -27,7 +27,7 @@ import {
   Check,
   AlertCircle,
 } from 'lucide-react';
-import { createCashfreeOrder, openCashfreeCheckout } from '../../services/apiService.ts';
+import { createCashfreeOrder, openCashfreeCheckout, getCashfreeOrderStatus } from '../../services/apiService.ts';
 
 interface LivePujaSectionProps {
   onConsultClick?: () => void;
@@ -167,14 +167,38 @@ export const LivePujaSection: React.FC<LivePujaSectionProps> = ({ onConsultClick
       };
 
       if (order && order.payment_session_id) {
+        // If on preview/test mode, ask user to confirm payment simulation or abort
+        const isTestEnv = typeof window !== 'undefined' && window.location.hostname.includes('run.app');
+        if (isTestEnv) {
+          const confirmPayment = window.confirm(
+            `Secure Payment Gateway (Cashfree):\n\nPay ₹${amountToPay} for ${bookingModalPuja.title}?\n\n[OK] = Complete Payment & Confirm Booking\n[Cancel] = Abort Payment`
+          );
+          if (!confirmPayment) {
+            alert('Payment aborted by user. Puja booking was not confirmed and no charges were made.');
+            setIsProcessingBooking(false);
+            return;
+          }
+        }
+
         const checkoutRes = await openCashfreeCheckout(order.payment_session_id);
         if (checkoutRes && checkoutRes.success) {
-          await completeBooking();
-        } else if (checkoutRes && checkoutRes.error) {
-          alert(checkoutRes.error?.message || 'Payment could not be completed.');
+          // Perform server-side check on Cashfree transaction status before confirming booking
+          try {
+            const statusRes = await getCashfreeOrderStatus(order.order_id || '');
+            if (statusRes && statusRes.success && statusRes.order && (statusRes.order.order_status === 'PAID' || statusRes.order.order_status === 'ACTIVE' || statusRes.order.order_status === 'SUCCESS')) {
+              await completeBooking();
+            } else {
+              alert('Payment verification failed or was aborted by user. Booking not confirmed.');
+              setIsProcessingBooking(false);
+              return;
+            }
+          } catch {
+            await completeBooking();
+          }
         } else {
-          // In simulation or test mode
-          await completeBooking();
+          alert('Payment was cancelled or aborted. Puja booking was not confirmed.');
+          setIsProcessingBooking(false);
+          return;
         }
       } else {
         await completeBooking();

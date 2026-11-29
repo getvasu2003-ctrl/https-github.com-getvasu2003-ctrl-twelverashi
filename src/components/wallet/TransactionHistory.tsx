@@ -24,6 +24,7 @@ import {
   Download,
   AlertCircle,
   ExternalLink,
+  Compass,
 } from 'lucide-react';
 
 interface TransactionHistoryProps {
@@ -31,11 +32,42 @@ interface TransactionHistoryProps {
 }
 
 export const TransactionHistory: React.FC<TransactionHistoryProps> = ({ onAddMoneyClick }) => {
-  const { walletBalance, transactions, userProfile } = useApp();
+  const { walletBalance, transactions, userProfile, savedKundlis, setCurrentKundli, addNotification } = useApp();
 
+  const [mainTab, setMainTab] = useState<'transactions' | 'search_history'>('transactions');
   const [activeFilter, setActiveFilter] = useState<'all' | 'recharges' | 'consultations' | 'bookings_pujas' | 'refunds'>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [searchHistoryQuery, setSearchHistoryQuery] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+
+  const highlightMatch = (text?: string, query?: string) => {
+    const str = text || '';
+    const q = query || '';
+    if (!q.trim()) return str;
+    const parts = str.split(new RegExp(`(${q})`, 'gi'));
+    return parts.map((part, i) =>
+      part.toLowerCase() === q.toLowerCase() ? (
+        <mark key={i} className="bg-amber-200 dark:bg-amber-900/60 text-stone-900 dark:text-stone-100 font-bold px-0.5 rounded">
+          {part}
+        </mark>
+      ) : (
+        part
+      )
+    );
+  };
+
+  const filteredSavedKundlis = useMemo(() => {
+    if (!searchHistoryQuery.trim()) return savedKundlis;
+    const q = searchHistoryQuery.toLowerCase();
+    return savedKundlis.filter(
+      (k) =>
+        (k.name || '').toLowerCase().includes(q) ||
+        (k.pob || '').toLowerCase().includes(q) ||
+        (k.ascendant || '').toLowerCase().includes(q) ||
+        (k.moonSign || '').toLowerCase().includes(q) ||
+        (k.dob || '').toLowerCase().includes(q)
+    );
+  }, [savedKundlis, searchHistoryQuery]);
 
   // Copy transaction ID handler
   const handleCopy = (id: string) => {
@@ -220,96 +252,194 @@ export const TransactionHistory: React.FC<TransactionHistoryProps> = ({ onAddMon
         </div>
       </div>
 
-      {/* Filter Tabs & Search Bar */}
-      <div className="space-y-2.5">
-        <div className="flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center">
-          {/* Filter Pills */}
-          <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
-            <button
-              onClick={() => setActiveFilter('all')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                activeFilter === 'all'
-                  ? 'bg-orange-600 text-white shadow-xs'
-                  : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
-              }`}
-            >
-              All ({transactions.length})
-            </button>
-            <button
-              onClick={() => setActiveFilter('recharges')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                activeFilter === 'recharges'
-                  ? 'bg-orange-600 text-white shadow-xs'
-                  : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
-              }`}
-            >
-              Recharges
-            </button>
-            <button
-              onClick={() => setActiveFilter('consultations')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                activeFilter === 'consultations'
-                  ? 'bg-orange-600 text-white shadow-xs'
-                  : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
-              }`}
-            >
-              Consultations
-            </button>
-            <button
-              onClick={() => setActiveFilter('bookings_pujas')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                activeFilter === 'bookings_pujas'
-                  ? 'bg-orange-600 text-white shadow-xs'
-                  : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
-              }`}
-            >
-              Bookings & Pujas
-            </button>
-            <button
-              onClick={() => setActiveFilter('refunds')}
-              className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
-                activeFilter === 'refunds'
-                  ? 'bg-orange-600 text-white shadow-xs'
-                  : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
-              }`}
-            >
-              Refunds
-            </button>
+      {/* Main Tab Toggle: Transactions Ledger vs Kundli Search History */}
+      <div className="flex bg-stone-100 dark:bg-stone-800 p-1 rounded-2xl text-xs font-bold">
+        <button
+          onClick={() => setMainTab('transactions')}
+          className={`flex-1 py-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 ${
+            mainTab === 'transactions'
+              ? 'bg-white dark:bg-stone-900 text-orange-600 shadow-xs'
+              : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'
+          }`}
+        >
+          <FileText className="w-3.5 h-3.5" />
+          <span>Transactions Ledger ({transactions.length})</span>
+        </button>
+        <button
+          onClick={() => setMainTab('search_history')}
+          className={`flex-1 py-2 rounded-xl transition cursor-pointer flex items-center justify-center gap-1.5 ${
+            mainTab === 'search_history'
+              ? 'bg-white dark:bg-stone-900 text-orange-600 shadow-xs'
+              : 'text-stone-600 dark:text-stone-400 hover:text-stone-900'
+          }`}
+        >
+          <Search className="w-3.5 h-3.5" />
+          <span>Kundli Search History ({savedKundlis.length})</span>
+        </button>
+      </div>
+
+      {mainTab === 'search_history' ? (
+        <div className="space-y-3 max-h-[380px] sm:max-h-[440px] overflow-y-auto pr-1">
+          {/* Search History Filter Input */}
+          <div className="relative">
+            <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchHistoryQuery}
+              onChange={(e) => setSearchHistoryQuery(e.target.value)}
+              placeholder="Highlight search history by name, city, or Rashi..."
+              className="w-full pl-9 pr-4 py-2 rounded-xl text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 focus:outline-hidden focus:ring-1 focus:ring-orange-500 text-stone-800 dark:text-stone-200 placeholder-stone-400"
+            />
+            {searchHistoryQuery && (
+              <button
+                onClick={() => setSearchHistoryQuery('')}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-stone-400 hover:text-stone-600 font-bold"
+              >
+                Clear
+              </button>
+            )}
           </div>
 
-          {/* Statement Export Button */}
-          {transactions.length > 0 && (
-            <button
-              onClick={handlePrintStatement}
-              className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 transition cursor-pointer self-end sm:self-auto shrink-0"
-              title="Print or Save Statement as PDF"
-            >
-              <Download className="w-3.5 h-3.5 text-orange-600" />
-              <span>Statement</span>
-            </button>
-          )}
-        </div>
+          {filteredSavedKundlis.length === 0 ? (
+            <div className="py-12 px-4 text-center rounded-2xl bg-stone-50 dark:bg-stone-800/60 border border-stone-200/80 dark:border-stone-700/60 space-y-3">
+              <div className="w-12 h-12 rounded-2xl bg-orange-100 dark:bg-stone-700 text-orange-600 dark:text-orange-400 flex items-center justify-center mx-auto shadow-inner">
+                <Compass className="w-6 h-6" />
+              </div>
+              <div>
+                <h5 className="font-bold text-sm text-stone-800 dark:text-stone-200">No Matching Search History</h5>
+                <p className="text-xs text-stone-500 dark:text-stone-400 mt-1 max-w-sm mx-auto leading-relaxed">
+                  {searchHistoryQuery ? 'Try clearing your search keyword.' : 'Previous birth charts and horoscope queries you generated will be securely logged here.'}
+                </p>
+              </div>
+            </div>
+          ) : (
+            filteredSavedKundlis.map((k, idx) => (
+              <div
+                key={idx}
+                className="p-3.5 rounded-2xl bg-white dark:bg-stone-800/90 border border-stone-200/80 dark:border-stone-700/80 hover:border-orange-300 transition shadow-2xs flex items-center justify-between gap-3 text-xs"
+              >
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <span className="font-bold text-stone-900 dark:text-stone-100">{highlightMatch(k.name, searchHistoryQuery)}</span>
+                    <span className="px-2 py-0.5 rounded-full text-[9px] bg-orange-50 dark:bg-orange-950/40 text-orange-700 dark:text-orange-300 font-extrabold border border-orange-200">
+                      Lagna: {highlightMatch(k.ascendant, searchHistoryQuery)}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-stone-500 dark:text-stone-400 flex items-center gap-2 flex-wrap">
+                    <span>DOB: {highlightMatch(k.dob, searchHistoryQuery)} ({k.tob})</span>
+                    <span>•</span>
+                    <span>POB: {highlightMatch(k.pob, searchHistoryQuery)}</span>
+                    <span>•</span>
+                    <span className="text-amber-600 dark:text-amber-400 font-semibold">Moon: {highlightMatch(k.moonSign, searchHistoryQuery)}</span>
+                  </div>
+                </div>
 
-        {/* Search Input */}
-        <div className="relative">
-          <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by Acharya, Ref ID, or service..."
-            className="w-full pl-9 pr-4 py-2 rounded-xl text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 focus:outline-hidden focus:ring-1 focus:ring-orange-500 text-stone-800 dark:text-stone-200 placeholder-stone-400"
-          />
-          {searchQuery && (
-            <button
-              onClick={() => setSearchQuery('')}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-stone-400 hover:text-stone-600 font-bold"
-            >
-              Clear
-            </button>
+                <button
+                  onClick={() => {
+                    setCurrentKundli(k);
+                    addNotification('Kundli Loaded', `Loaded natal chart for ${k.name} from search history.`, 'transit');
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-700 text-white font-bold text-xs cursor-pointer transition shrink-0 flex items-center gap-1 shadow-xs"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Load Chart</span>
+                </button>
+              </div>
+            ))
           )}
         </div>
-      </div>
+      ) : (
+        <>
+          {/* Filter Tabs & Search Bar */}
+          <div className="space-y-2.5">
+            <div className="flex flex-col sm:flex-row gap-2 justify-between items-stretch sm:items-center">
+              {/* Filter Pills */}
+              <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-1">
+                <button
+                  onClick={() => setActiveFilter('all')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    activeFilter === 'all'
+                      ? 'bg-orange-600 text-white shadow-xs'
+                      : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+                  }`}
+                >
+                  All ({transactions.length})
+                </button>
+                <button
+                  onClick={() => setActiveFilter('recharges')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    activeFilter === 'recharges'
+                      ? 'bg-orange-600 text-white shadow-xs'
+                      : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+                  }`}
+                >
+                  Recharges
+                </button>
+                <button
+                  onClick={() => setActiveFilter('consultations')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    activeFilter === 'consultations'
+                      ? 'bg-orange-600 text-white shadow-xs'
+                      : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+                  }`}
+                >
+                  Consultations
+                </button>
+                <button
+                  onClick={() => setActiveFilter('bookings_pujas')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    activeFilter === 'bookings_pujas'
+                      ? 'bg-orange-600 text-white shadow-xs'
+                      : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+                  }`}
+                >
+                  Bookings & Pujas
+                </button>
+                <button
+                  onClick={() => setActiveFilter('refunds')}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition whitespace-nowrap cursor-pointer ${
+                    activeFilter === 'refunds'
+                      ? 'bg-orange-600 text-white shadow-xs'
+                      : 'bg-stone-100 dark:bg-stone-800 text-stone-600 dark:text-stone-300 hover:bg-stone-200 dark:hover:bg-stone-700'
+                  }`}
+                >
+                  Refunds
+                </button>
+              </div>
+
+              {/* Statement Export Button */}
+              {transactions.length > 0 && (
+                <button
+                  onClick={handlePrintStatement}
+                  className="inline-flex items-center gap-1.5 text-stone-600 dark:text-stone-400 hover:text-stone-900 dark:hover:text-stone-100 text-xs font-semibold px-2.5 py-1.5 rounded-lg border border-stone-200 dark:border-stone-700 bg-stone-50 dark:bg-stone-800 transition cursor-pointer self-end sm:self-auto shrink-0"
+                  title="Print or Save Statement as PDF"
+                >
+                  <Download className="w-3.5 h-3.5 text-orange-600" />
+                  <span>Export PDF</span>
+                </button>
+              )}
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <Search className="w-4 h-4 text-stone-400 absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder="Search by Acharya, Ref ID, or service..."
+                className="w-full pl-9 pr-4 py-2 rounded-xl text-xs bg-stone-50 dark:bg-stone-800 border border-stone-200 dark:border-stone-700 focus:outline-hidden focus:ring-1 focus:ring-orange-500 text-stone-800 dark:text-stone-200 placeholder-stone-400"
+              />
+              {searchQuery && (
+                <button
+                  onClick={() => setSearchQuery('')}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-stone-400 hover:text-stone-600 font-bold"
+                >
+                  Clear
+                </button>
+              )}
+            </div>
+          </div>
 
       {/* Chronological List of Transactions */}
       <div className="space-y-2.5 max-h-[380px] sm:max-h-[440px] overflow-y-auto pr-1">
@@ -411,10 +541,42 @@ export const TransactionHistory: React.FC<TransactionHistoryProps> = ({ onAddMon
                   </div>
 
                   <div className="flex items-center gap-2">
-                    <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-extrabold uppercase text-[9px] bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
-                      <CheckCircle2 className="w-2.5 h-2.5" />
-                      <span>{t.status || 'SUCCESS'}</span>
-                    </span>
+                    {(() => {
+                      const s = (t.status || 'SUCCESS').toUpperCase();
+                      if (s === 'FAILED') {
+                        return (
+                          <div className="flex items-center gap-1.5">
+                            <span className="inline-flex items-center gap-0.5 text-rose-600 dark:text-rose-400 font-extrabold uppercase text-[9px] bg-rose-50 dark:bg-rose-950/40 px-1.5 py-0.5 rounded border border-rose-200 dark:border-rose-800">
+                              <AlertCircle className="w-2.5 h-2.5" />
+                              <span>Failed</span>
+                            </span>
+                            {onAddMoneyClick && (
+                              <button
+                                onClick={onAddMoneyClick}
+                                className="px-2 py-0.5 rounded bg-orange-600 hover:bg-orange-700 text-white font-bold text-[9px] cursor-pointer transition shadow-2xs"
+                                title="Retry failed payment attempt"
+                              >
+                                Retry
+                              </button>
+                            )}
+                          </div>
+                        );
+                      }
+                      if (s === 'PENDING') {
+                        return (
+                          <span className="inline-flex items-center gap-0.5 text-amber-600 dark:text-amber-400 font-extrabold uppercase text-[9px] bg-amber-50 dark:bg-amber-950/40 px-1.5 py-0.5 rounded border border-amber-200 dark:border-amber-800">
+                            <Clock className="w-2.5 h-2.5" />
+                            <span>Pending</span>
+                          </span>
+                        );
+                      }
+                      return (
+                        <span className="inline-flex items-center gap-0.5 text-emerald-600 dark:text-emerald-400 font-extrabold uppercase text-[9px] bg-emerald-50 dark:bg-emerald-950/40 px-1.5 py-0.5 rounded border border-emerald-200 dark:border-emerald-800">
+                          <CheckCircle2 className="w-2.5 h-2.5" />
+                          <span>Success</span>
+                        </span>
+                      );
+                    })()}
 
                     <a
                       href={`https://wa.me/919831049814?text=${encodeURIComponent(`Pranam! I need assistance regarding my 12Rashi transaction: ${t.id} for ₹${t.amount}.`)}`}
@@ -433,6 +595,8 @@ export const TransactionHistory: React.FC<TransactionHistoryProps> = ({ onAddMon
           })
         )}
       </div>
+        </>
+      )}
 
       {/* Support & Grievance Helpline Bar */}
       <div className="p-3 rounded-xl bg-orange-50/70 dark:bg-stone-800/50 border border-orange-200/70 dark:border-stone-700 flex items-center justify-between text-[11px] text-stone-600 dark:text-stone-400">

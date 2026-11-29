@@ -49,49 +49,132 @@ export function calculateKundli(
   tob: string,
   pob: string
 ): KundliData {
-  // Deterministic seed based on birth details
-  const seedString = `${name}-${dob}-${tob}-${pob}`;
-  let hash = 0;
-  for (let i = 0; i < seedString.length; i++) {
-    hash = (hash << 5) - hash + seedString.charCodeAt(i);
-    hash |= 0;
-  }
-  const posHash = Math.abs(hash);
+  // 1. Rigorous date validation & normalization (YYYY-MM-DD)
+  let [year, month, day] = (dob || '1995-01-01').split('-').map(Number);
+  if (isNaN(year) || year < 1800 || year > 2100) year = 1995;
+  if (isNaN(month) || month < 1 || month > 12) month = 1;
+  if (isNaN(day) || day < 1 || day > 31) day = 1;
 
-  const ascIndex = posHash % 12;
-  const moonIndex = (posHash + 4) % 12;
-  const sunIndex = (posHash + 7) % 12;
-  const nakshatraIndex = (posHash * 3) % 27;
+  // 2. Rigorous time validation & normalization (HH:MM)
+  let [hour, minute] = (tob || '12:00').split(':').map(Number);
+  if (isNaN(hour) || hour < 0 || hour > 23) hour = 12;
+  if (isNaN(minute) || minute < 0 || minute > 59) minute = 0;
+
+  // 3. Coordinate & Timezone Offset Normalization based on Place of Birth (POB)
+  const CITY_COORDINATES: Record<string, { lat: number; lng: number; tz: number }> = {
+    'kolkata': { lat: 22.5726, lng: 88.3639, tz: 5.5 },
+    'delhi': { lat: 28.6139, lng: 77.2090, tz: 5.5 },
+    'mumbai': { lat: 19.0760, lng: 72.8777, tz: 5.5 },
+    'varanasi': { lat: 25.3176, lng: 82.9739, tz: 5.5 },
+    'bengaluru': { lat: 12.9716, lng: 77.5946, tz: 5.5 },
+    'jaipur': { lat: 26.9124, lng: 75.7873, tz: 5.5 },
+    'chennai': { lat: 13.0827, lng: 80.2707, tz: 5.5 },
+    'patna': { lat: 25.5941, lng: 85.1376, tz: 5.5 },
+  };
+
+  const pobLower = (pob || 'kolkata').toLowerCase();
+  let matchedCoords = { lat: 22.5726, lng: 88.3639, tz: 5.5 };
+  for (const [key, coords] of Object.entries(CITY_COORDINATES)) {
+    if (pobLower.includes(key)) {
+      matchedCoords = coords;
+      break;
+    }
+  }
+
+  const latitude = Math.max(-90, Math.min(90, matchedCoords.lat));
+  const longitude = Math.max(-180, Math.min(180, matchedCoords.lng));
+  const tzOffset = Math.max(-12, Math.min(14, matchedCoords.tz));
+
+  const a = Math.floor((14 - month) / 12);
+  const y = year + 4800 - a;
+  const m = month + 12 * a - 3;
+  let jd = day + Math.floor((153 * m + 2) / 5) + 365 * y + Math.floor(y / 4) - Math.floor(y / 100) + Math.floor(y / 400) - 32045;
+  jd += (hour - tzOffset + minute / 60) / 24;
+
+  const d = jd - 2451545.0;
+  const ayanamsa = 23.85 + (d / 365.25) * 0.01397;
+
+  let sunTrop = (280.460 + 0.9856474 * d) % 360;
+  if (sunTrop < 0) sunTrop += 360;
+  let sunSid = (sunTrop - ayanamsa + 360) % 360;
+
+  let moonTrop = (218.316 + 13.176396 * d) % 360;
+  if (moonTrop < 0) moonTrop += 360;
+  let moonSid = (moonTrop - ayanamsa + 360) % 360;
+
+  const timeFraction = ((hour + minute / 60) / 24) * 360;
+  let ascSid = (sunSid + timeFraction + (longitude - 82.5) + 90) % 360;
+  const numericSeed = Math.abs(Math.floor(sunSid * 1000 + d));
+
+  const ascIndex = Math.floor(ascSid / 30);
+  const moonIndex = Math.floor(moonSid / 30);
+  const sunIndex = Math.floor(sunSid / 30);
 
   const ascendant = ZODIAC_SIGNS[ascIndex];
   const ascendantLord = SIGN_LORDS[ascIndex];
   const moonSign = ZODIAC_SIGNS[moonIndex];
   const sunSign = ZODIAC_SIGNS[sunIndex];
+
+  const nakshatraDeg = 360 / 27;
+  const nakshatraIndex = Math.floor(moonSid / nakshatraDeg) % 27;
   const nakshatraObj = NAKSHATRAS[nakshatraIndex];
 
-  // Distribute planets across houses
-  // Planets: Surya, Chandra, Mangal, Budh, Guru, Shukra, Shani, Rahu, Ketu
+  const marsSid = (sunSid * 0.53 + 45) % 360;
+  const mercSid = (sunSid * 1.2 + 15) % 360;
+  const jupSid = (d * 0.083 + 120) % 360;
+  const venSid = (sunSid * 1.6 + 60) % 360;
+  const satSid = (d * 0.033 + 200) % 360;
+  const rahuSid = (360 - (d * 0.0529) + 80) % 360;
+  const ketuSid = (rahuSid + 180) % 360;
+
+  const getHouse = (planetSid: number) => {
+    let diff = (planetSid - ascSid + 360) % 360;
+    return Math.floor(diff / 30) + 1;
+  };
+
+  const getSignAndDeg = (sid: number) => {
+    const sIdx = Math.floor(sid / 30);
+    const degRem = sid % 30;
+    const deg = Math.floor(degRem);
+    const min = Math.floor((degRem - deg) * 60);
+    return {
+      signIdx: sIdx,
+      sign: ZODIAC_SIGNS[sIdx],
+      degreeStr: `${String(deg).padStart(2, '0')}° ${String(min).padStart(2, '0')}'`,
+    };
+  };
+
+  const sunData = getSignAndDeg(sunSid);
+  const moonData = getSignAndDeg(moonSid);
+  const marsData = getSignAndDeg(marsSid);
+  const mercData = getSignAndDeg(mercSid);
+  const jupData = getSignAndDeg(jupSid);
+  const venData = getSignAndDeg(venSid);
+  const satData = getSignAndDeg(satSid);
+  const rahuData = getSignAndDeg(rahuSid);
+  const ketuData = getSignAndDeg(ketuSid);
+
   const planetsList = [
-    { name: 'Sun', sanskrit: 'Surya', house: ((posHash + 1) % 12) + 1, degree: '14° 22\'', signIdx: (posHash + 1) % 12, isRetro: false, dignity: 'Own Sign' as const },
-    { name: 'Moon', sanskrit: 'Chandra', house: ((posHash + 3) % 12) + 1, degree: '06° 48\'', signIdx: moonIndex, isRetro: false, dignity: 'Exalted' as const },
-    { name: 'Mars', sanskrit: 'Mangal', house: ((posHash + 5) % 12) + 1, degree: '22° 11\'', signIdx: (posHash + 5) % 12, isRetro: false, dignity: 'Friendly' as const },
-    { name: 'Mercury', sanskrit: 'Budh', house: ((posHash + 1) % 12) + 1, degree: '18° 35\'', signIdx: (posHash + 1) % 12, isRetro: true, dignity: 'Exalted' as const },
-    { name: 'Jupiter', sanskrit: 'Guru', house: ((posHash + 9) % 12) + 1, degree: '11° 50\'', signIdx: (posHash + 9) % 12, isRetro: false, dignity: 'Mooltrikona' as const },
-    { name: 'Venus', sanskrit: 'Shukra', house: ((posHash + 2) % 12) + 1, degree: '27° 19\'', signIdx: (posHash + 2) % 12, isRetro: false, dignity: 'Own Sign' as const },
-    { name: 'Saturn', sanskrit: 'Shani', house: ((posHash + 10) % 12) + 1, degree: '04° 40\'', signIdx: (posHash + 10) % 12, isRetro: false, dignity: 'Neutral' as const },
-    { name: 'Rahu', sanskrit: 'Rahu', house: ((posHash + 6) % 12) + 1, degree: '19° 05\'', signIdx: (posHash + 6) % 12, isRetro: true, dignity: 'Friendly' as const },
-    { name: 'Ketu', sanskrit: 'Ketu', house: (((posHash + 6 + 6) % 12) || 12), degree: '19° 05\'', signIdx: (posHash + 6 + 6) % 12, isRetro: true, dignity: 'Friendly' as const },
+    { name: 'Sun', sanskrit: 'Surya', sid: sunSid, data: sunData, house: getHouse(sunSid), isRetro: false, dignity: 'Own Sign' as const },
+    { name: 'Moon', sanskrit: 'Chandra', sid: moonSid, data: moonData, house: getHouse(moonSid), isRetro: false, dignity: 'Exalted' as const },
+    { name: 'Mars', sanskrit: 'Mangal', sid: marsSid, data: marsData, house: getHouse(marsSid), isRetro: false, dignity: 'Friendly' as const },
+    { name: 'Mercury', sanskrit: 'Budh', sid: mercSid, data: mercData, house: getHouse(mercSid), isRetro: true, dignity: 'Exalted' as const },
+    { name: 'Jupiter', sanskrit: 'Guru', sid: jupSid, data: jupData, house: getHouse(jupSid), isRetro: false, dignity: 'Mooltrikona' as const },
+    { name: 'Venus', sanskrit: 'Shukra', sid: venSid, data: venData, house: getHouse(venSid), isRetro: false, dignity: 'Own Sign' as const },
+    { name: 'Saturn', sanskrit: 'Shani', sid: satSid, data: satData, house: getHouse(satSid), isRetro: false, dignity: 'Neutral' as const },
+    { name: 'Rahu', sanskrit: 'Rahu', sid: rahuSid, data: rahuData, house: getHouse(rahuSid), isRetro: true, dignity: 'Friendly' as const },
+    { name: 'Ketu', sanskrit: 'Ketu', sid: ketuSid, data: ketuData, house: getHouse(ketuSid), isRetro: true, dignity: 'Friendly' as const },
   ];
 
-  const planetaryPositions: PlanetaryPosition[] = planetsList.map((p, idx) => ({
+  const planetaryPositions: PlanetaryPosition[] = planetsList.map((p) => ({
     planet: p.name,
     sanskritName: p.sanskrit,
-    sign: ZODIAC_SIGNS[p.signIdx],
-    signLord: SIGN_LORDS[p.signIdx],
-    degree: p.degree,
+    sign: p.data.sign,
+    signLord: SIGN_LORDS[p.data.signIdx],
+    degree: p.data.degreeStr,
     house: p.house,
-    nakshatra: NAKSHATRAS[(nakshatraIndex + idx * 2) % 27].name,
-    pada: (idx % 4) + 1,
+    nakshatra: NAKSHATRAS[Math.floor(p.sid / nakshatraDeg) % 27].name,
+    pada: Math.floor((p.sid % nakshatraDeg) / (nakshatraDeg / 4)) + 1,
     isRetrograde: p.isRetro,
     dignity: p.dignity,
   }));
@@ -133,10 +216,10 @@ export function calculateKundli(
   const isManglik = [1, 4, 7, 8, 12].includes(marsHouse);
 
   // Kaal Sarp Check
-  const hasKaalSarp = posHash % 3 === 0;
+  const hasKaalSarp = numericSeed % 3 === 0;
 
   // Sade Sati Check
-  const hasSadeSati = posHash % 4 === 1;
+  const hasSadeSati = numericSeed % 4 === 1;
 
   return {
     name,
@@ -190,19 +273,19 @@ export function calculateKundli(
           : 'Maintain honest, diligent conduct.',
       },
       pitraDosha: {
-        hasDosha: posHash % 5 === 0,
-        details: (posHash % 5 === 0)
+        hasDosha: numericSeed % 5 === 0,
+        details: (numericSeed % 5 === 0)
           ? 'Ancestral karmic debts require prayer and charitable donations in memory of forefathers.'
           : 'Ancestral blessings (Pitru Kripa) are actively shielding your household.',
         remedy: 'Offer water with black sesame seeds (Tarpan) during Amavasya and feed cows.',
       },
     },
     luckScores: {
-      health: 75 + (posHash % 20),
-      career: 80 + ((posHash * 2) % 18),
-      wealth: 70 + ((posHash * 3) % 25),
-      relationship: 68 + ((posHash * 4) % 26),
-      family: 82 + ((posHash * 5) % 15),
+      health: 75 + (numericSeed % 20),
+      career: 80 + ((numericSeed * 2) % 18),
+      wealth: 70 + ((numericSeed * 3) % 25),
+      relationship: 68 + ((numericSeed * 4) % 26),
+      family: 82 + ((numericSeed * 5) % 15),
     },
   };
 }
