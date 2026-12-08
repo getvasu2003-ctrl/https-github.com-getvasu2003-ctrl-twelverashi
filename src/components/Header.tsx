@@ -137,7 +137,7 @@ export const Header: React.FC<HeaderProps> = ({ activeTab, setActiveTab }) => {
             </button>
             <span className="hidden lg:inline-block text-amber-200/60">|</span>
             <span className="hidden md:inline-flex items-center gap-1 opacity-90">
-              📍 Laxman Apt, Pulin Khatick Rd, Kolkata - 700015
+              📍 B-3,1-FR,FL-2,36/2, Pulin Khatik Rd, Kolkata - 700015 (GST: 19AWCPS1253M1Z5)
             </span>
           </div>
 

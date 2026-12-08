@@ -102,7 +102,7 @@ export const Footer: React.FC<{ setActiveTab: (t: string) => void }> = ({ setAct
 
               <div className="flex items-start gap-2 text-stone-400">
                 <MapPin className="w-4 h-4 shrink-0 text-amber-400 mt-0.5" />
-                <span>Laxman Apartment, 3rd Floor, Pulin Khatick Road, Kolkata - 700016, West Bengal</span>
+                <span>Building No./Flat No.: B-3,1-FR,FL-2,36/2, Pulin Khatik Road, Kolkata - 700015, West Bengal (GSTIN: 19AWCPS1253M1Z5)</span>
               </div>
             </div>
           </div>
@@ -326,7 +326,7 @@ export const Footer: React.FC<{ setActiveTab: (t: string) => void }> = ({ setAct
         <div className="pt-4 flex flex-col md:flex-row items-center justify-between gap-4 text-xs text-stone-500">
           <div>
             © {new Date().getFullYear()} <strong className="text-stone-300">12Rashi Astrology</strong>. All rights reserved. <strong>12Rashi Astrology</strong> is a sole proprietorship of <strong className="text-amber-300/90">12rashi Infotech</strong> (Legal Name: <strong className="text-stone-300">Basudeo Shah</strong>).
-            Headquarters: Laxman Apartment, 3rd Floor, Pulin Khatick Road, Kolkata - 700015, West Bengal, India.
+            Headquarters: Building No./Flat No.: B-3,1-FR,FL-2,36/2, Pulin Khatik Road, Kolkata - 700015, West Bengal, India. GSTIN: 19AWCPS1253M1Z5.
           </div>
 
           <div className="flex items-center gap-3">
