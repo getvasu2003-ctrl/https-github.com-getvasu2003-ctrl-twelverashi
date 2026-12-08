@@ -289,22 +289,30 @@ class AgoraService {
   async leaveSession() {
     try {
       if (this.localAudioTrack) {
-        this.localAudioTrack.stop();
-        this.localAudioTrack.close();
+        try {
+          this.localAudioTrack.stop();
+          this.localAudioTrack.close();
+        } catch {}
         this.localAudioTrack = null;
       }
 
       if (this.localVideoTrack) {
-        this.localVideoTrack.stop();
-        this.localVideoTrack.close();
+        try {
+          this.localVideoTrack.stop();
+          this.localVideoTrack.close();
+        } catch {}
         this.localVideoTrack = null;
       }
 
       if (this.client) {
-        if (this.isJoined) {
-          await this.client.leave();
-        }
-        this.client.removeAllListeners();
+        try {
+          if (this.isJoined) {
+            await this.client.leave();
+          }
+        } catch {}
+        try {
+          this.client.removeAllListeners();
+        } catch {}
         this.client = null;
       }
 
@@ -314,7 +322,7 @@ class AgoraService {
       this.isAudioMuted = false;
       this.isVideoMuted = false;
     } catch (e) {
-      console.warn('Error during Agora session leave:', e);
+      // Silently catch peer connection cleanup exceptions
     }
   }
 }

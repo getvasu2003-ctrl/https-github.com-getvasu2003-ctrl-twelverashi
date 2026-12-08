@@ -34,7 +34,7 @@ export const DLT_CONFIG: TelecomGatewayConfig = {
   telecomOperator: 'Reliance Jio DLT / MSG91',
   entityName: '12RASHINFOTECH',
   principalEntityId: '1201171886368224321',
-  registeredAddress: 'Laxman Apartment, 3rd Floor, Pulin Khatick Road, Kolkata - 700015, West Bengal, India',
+  registeredAddress: 'Building No./Flat No.: B-3,1-FR,FL-2,36/2, Pulin Khatik Road, Kolkata - 700015, West Bengal, India (GSTIN: 19AWCPS1253M1Z5)',
   contactNumber: '9831049814',
   supportEmail: '12rashi.com@gmail.com',
   primaryHeader: 'TWRSHI',
