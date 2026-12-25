@@ -42,6 +42,54 @@ const NAKSHATRAS = [
   { name: 'Revati', lord: 'Mercury' },
 ];
 
+const normalizeDeg = (deg: number): number => ((deg % 360) + 360) % 360;
+const safeMod = (n: number, m: number): number => ((n % m) + m) % m;
+
+function parseDob(dob: string): { year: number; month: number; day: number } {
+  const raw = (dob || '').trim();
+  const isoMatch = raw.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/);
+  if (isoMatch) {
+    return {
+      year: Number(isoMatch[1]),
+      month: Number(isoMatch[2]),
+      day: Number(isoMatch[3]),
+    };
+  }
+  const dmyMatch = raw.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (dmyMatch) {
+    return {
+      year: Number(dmyMatch[3]),
+      month: Number(dmyMatch[2]),
+      day: Number(dmyMatch[1]),
+    };
+  }
+  if (raw) {
+    const parsed = new Date(raw);
+    if (!isNaN(parsed.getTime())) {
+      return {
+        year: parsed.getFullYear(),
+        month: parsed.getMonth() + 1,
+        day: parsed.getDate(),
+      };
+    }
+  }
+  return { year: 1995, month: 1, day: 1 };
+}
+
+function parseTob(tob: string): { hour: number; minute: number } {
+  const raw = (tob || '').trim();
+  const match = raw.match(/^(\d{1,2}):(\d{2})(?:\s*(AM|PM))?$/i);
+  if (match) {
+    let hour = Number(match[1]);
+    const minute = Number(match[2]);
+    const meridiem = match[3]?.toUpperCase();
+    if (meridiem === 'PM' && hour < 12) hour += 12;
+    if (meridiem === 'AM' && hour === 12) hour = 0;
+    return { hour, minute };
+  }
+  return { hour: 12, minute: 0 };
+}
+
 export function calculateKundli(
   name: string,
   gender: string,
@@ -49,14 +97,14 @@ export function calculateKundli(
   tob: string,
   pob: string
 ): KundliData {
-  // 1. Rigorous date validation & normalization (YYYY-MM-DD)
-  let [year, month, day] = (dob || '1995-01-01').split('-').map(Number);
+  // 1. Rigorous date validation & normalization (YYYY-MM-DD, DD/MM/YYYY, or e.g. '15 Aug 1992')
+  let { year, month, day } = parseDob(dob);
   if (isNaN(year) || year < 1800 || year > 2100) year = 1995;
   if (isNaN(month) || month < 1 || month > 12) month = 1;
   if (isNaN(day) || day < 1 || day > 31) day = 1;
 
-  // 2. Rigorous time validation & normalization (HH:MM)
-  let [hour, minute] = (tob || '12:00').split(':').map(Number);
+  // 2. Rigorous time validation & normalization (24h HH:MM or 12h HH:MM AM/PM)
+  let { hour, minute } = parseTob(tob);
   if (isNaN(hour) || hour < 0 || hour > 23) hour = 12;
   if (isNaN(minute) || minute < 0 || minute > 59) minute = 0;
 
@@ -94,21 +142,19 @@ export function calculateKundli(
   const d = jd - 2451545.0;
   const ayanamsa = 23.85 + (d / 365.25) * 0.01397;
 
-  let sunTrop = (280.460 + 0.9856474 * d) % 360;
-  if (sunTrop < 0) sunTrop += 360;
-  let sunSid = (sunTrop - ayanamsa + 360) % 360;
+  const sunTrop = normalizeDeg(280.460 + 0.9856474 * d);
+  const sunSid = normalizeDeg(sunTrop - ayanamsa);
 
-  let moonTrop = (218.316 + 13.176396 * d) % 360;
-  if (moonTrop < 0) moonTrop += 360;
-  let moonSid = (moonTrop - ayanamsa + 360) % 360;
+  const moonTrop = normalizeDeg(218.316 + 13.176396 * d);
+  const moonSid = normalizeDeg(moonTrop - ayanamsa);
 
   const timeFraction = ((hour + minute / 60) / 24) * 360;
-  let ascSid = (sunSid + timeFraction + (longitude - 82.5) + 90) % 360;
+  const ascSid = normalizeDeg(sunSid + timeFraction + (longitude - 82.5) + 90);
   const numericSeed = Math.abs(Math.floor(sunSid * 1000 + d));
 
-  const ascIndex = Math.floor(ascSid / 30);
-  const moonIndex = Math.floor(moonSid / 30);
-  const sunIndex = Math.floor(sunSid / 30);
+  const ascIndex = safeMod(Math.floor(ascSid / 30), 12);
+  const moonIndex = safeMod(Math.floor(moonSid / 30), 12);
+  const sunIndex = safeMod(Math.floor(sunSid / 30), 12);
 
   const ascendant = ZODIAC_SIGNS[ascIndex];
   const ascendantLord = SIGN_LORDS[ascIndex];
@@ -116,25 +162,26 @@ export function calculateKundli(
   const sunSign = ZODIAC_SIGNS[sunIndex];
 
   const nakshatraDeg = 360 / 27;
-  const nakshatraIndex = Math.floor(moonSid / nakshatraDeg) % 27;
+  const nakshatraIndex = safeMod(Math.floor(moonSid / nakshatraDeg), 27);
   const nakshatraObj = NAKSHATRAS[nakshatraIndex];
 
-  const marsSid = (sunSid * 0.53 + 45) % 360;
-  const mercSid = (sunSid * 1.2 + 15) % 360;
-  const jupSid = (d * 0.083 + 120) % 360;
-  const venSid = (sunSid * 1.6 + 60) % 360;
-  const satSid = (d * 0.033 + 200) % 360;
-  const rahuSid = (360 - (d * 0.0529) + 80) % 360;
-  const ketuSid = (rahuSid + 180) % 360;
+  const marsSid = normalizeDeg(sunSid * 0.53 + 45);
+  const mercSid = normalizeDeg(sunSid * 1.2 + 15);
+  const jupSid = normalizeDeg(d * 0.083 + 120);
+  const venSid = normalizeDeg(sunSid * 1.6 + 60);
+  const satSid = normalizeDeg(d * 0.033 + 200);
+  const rahuSid = normalizeDeg(360 - d * 0.0529 + 80);
+  const ketuSid = normalizeDeg(rahuSid + 180);
 
   const getHouse = (planetSid: number) => {
-    let diff = (planetSid - ascSid + 360) % 360;
-    return Math.floor(diff / 30) + 1;
+    const diff = normalizeDeg(planetSid - ascSid);
+    return safeMod(Math.floor(diff / 30), 12) + 1;
   };
 
   const getSignAndDeg = (sid: number) => {
-    const sIdx = Math.floor(sid / 30);
-    const degRem = sid % 30;
+    const safeSid = normalizeDeg(sid);
+    const sIdx = safeMod(Math.floor(safeSid / 30), 12);
+    const degRem = safeSid % 30;
     const deg = Math.floor(degRem);
     const min = Math.floor((degRem - deg) * 60);
     return {
@@ -166,18 +213,22 @@ export function calculateKundli(
     { name: 'Ketu', sanskrit: 'Ketu', sid: ketuSid, data: ketuData, house: getHouse(ketuSid), isRetro: true, dignity: 'Friendly' as const },
   ];
 
-  const planetaryPositions: PlanetaryPosition[] = planetsList.map((p) => ({
-    planet: p.name,
-    sanskritName: p.sanskrit,
-    sign: p.data.sign,
-    signLord: SIGN_LORDS[p.data.signIdx],
-    degree: p.data.degreeStr,
-    house: p.house,
-    nakshatra: NAKSHATRAS[Math.floor(p.sid / nakshatraDeg) % 27].name,
-    pada: Math.floor((p.sid % nakshatraDeg) / (nakshatraDeg / 4)) + 1,
-    isRetrograde: p.isRetro,
-    dignity: p.dignity,
-  }));
+  const planetaryPositions: PlanetaryPosition[] = planetsList.map((p) => {
+    const safeSid = normalizeDeg(p.sid);
+    const pNakIdx = safeMod(Math.floor(safeSid / nakshatraDeg), 27);
+    return {
+      planet: p.name,
+      sanskritName: p.sanskrit,
+      sign: p.data.sign,
+      signLord: SIGN_LORDS[p.data.signIdx],
+      degree: p.data.degreeStr,
+      house: p.house,
+      nakshatra: NAKSHATRAS[pNakIdx].name,
+      pada: Math.floor((safeSid % nakshatraDeg) / (nakshatraDeg / 4)) + 1,
+      isRetrograde: p.isRetro,
+      dignity: p.dignity,
+    };
+  });
 
   // Build 12 Houses
   const houseSignificances = [
@@ -313,17 +364,17 @@ export function calculateGunaMilan(
   }
   const pos = Math.abs(hash);
 
-  const boyRashiIdx = pos % 12;
-  const girlRashiIdx = (pos + 4) % 12;
-  const boyNakshatraIdx = (pos * 3) % 27;
-  const girlNakshatraIdx = ((pos * 7) + 5) % 27;
+  const boyRashiIdx = safeMod(pos, 12);
+  const girlRashiIdx = safeMod(pos + 4, 12);
+  const boyNakshatraIdx = safeMod(pos * 3, 27);
+  const girlNakshatraIdx = safeMod(pos * 7 + 5, 27);
 
   const boyRashi = ZODIAC_SIGNS[boyRashiIdx];
   const girlRashi = ZODIAC_SIGNS[girlRashiIdx];
   const boyNakshatra = NAKSHATRAS[boyNakshatraIdx].name;
   const girlNakshatra = NAKSHATRAS[girlNakshatraIdx].name;
-  const boyPada = (pos % 4) + 1;
-  const girlPada = ((pos >> 2) % 4) + 1;
+  const boyPada = safeMod(pos, 4) + 1;
+  const girlPada = safeMod(pos >> 2, 4) + 1;
 
   // 1. Varna (1 Guna)
   const varnaScore = (pos % 3 === 0) ? 0.5 : 1;

@@ -82,6 +82,7 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
 
   // Checkout process state
   const [isProcessingOrder, setIsProcessingOrder] = useState(false);
+  const [orderError, setOrderError] = useState<string | null>(null);
   const [activeViewingReport, setActiveViewingReport] = useState<PurchasedReportRecord | null>(null);
 
   useEffect(() => {
@@ -103,6 +104,7 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
 
   const generateAndSaveReport = async (tier: KundliReportTier, paidAmount: number) => {
     setIsProcessingOrder(true);
+    setOrderError(null);
     try {
       const computedKundli: KundliData = calculateKundli(
         seekerName,
@@ -127,9 +129,10 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
 
       await loadUserReports();
       setSelectedTier(null);
+      setOrderError(null);
       setActiveViewingReport(newReport);
     } catch (err: any) {
-      alert(err?.message || 'Error generating report.');
+      setOrderError(err?.message || 'Error generating report. Please verify birth details and try again.');
     } finally {
       setIsProcessingOrder(false);
     }
@@ -137,8 +140,9 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
 
   const handleWalletCheckout = async () => {
     if (!selectedTier) return;
+    setOrderError(null);
     if (walletBalance < selectedTier.price) {
-      alert(`Insufficient wallet balance (₹${walletBalance}). Please recharge or use direct gateway.`);
+      setOrderError(`Insufficient wallet balance (₹${walletBalance}). Please recharge or use direct gateway.`);
       return;
     }
     const deducted = deductWallet(selectedTier.price, `50+ Page Kundli PDF: ${selectedTier.title}`);
@@ -158,6 +162,7 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
     if (!selectedTier) return;
 
     setIsProcessingOrder(true);
+    setOrderError(null);
 
     try {
       // 1. Create Cashfree Payment Order
@@ -174,7 +179,7 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
         if (checkoutRes && checkoutRes.success) {
           await generateAndSaveReport(selectedTier, selectedTier.price);
         } else if (checkoutRes && checkoutRes.error) {
-          alert(checkoutRes.error?.message || 'Payment could not be completed.');
+          setOrderError(checkoutRes.error?.message || 'Payment could not be completed.');
         } else {
           await generateAndSaveReport(selectedTier, selectedTier.price);
         }
@@ -182,7 +187,7 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
         await generateAndSaveReport(selectedTier, selectedTier.price);
       }
     } catch (err: any) {
-      alert(err?.message || 'Unable to process report order. Please retry.');
+      setOrderError(err?.message || 'Unable to process report order. Please retry.');
     } finally {
       setIsProcessingOrder(false);
     }
@@ -491,7 +496,10 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
                 </div>
               </div>
               <button
-                onClick={() => setSelectedTier(null)}
+                onClick={() => {
+                  setSelectedTier(null);
+                  setOrderError(null);
+                }}
                 className="p-1.5 rounded-full hover:bg-white/20 text-white cursor-pointer"
               >
                 <X className="w-5 h-5" />
@@ -628,6 +636,13 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
                 <span>Secured by Cashfree Payments. Instant access upon successful transaction.</span>
               </div>
 
+              {/* Inline Error Notice */}
+              {orderError && (
+                <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-medium">
+                  {orderError}
+                </div>
+              )}
+
               {/* Multiple Checkout Action Buttons */}
               <div className="space-y-2 pt-1">
                 <button
@@ -668,7 +683,10 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
                 <div className="flex items-center justify-between text-[11px] pt-1">
                   <button
                     type="button"
-                    onClick={() => setSelectedTier(null)}
+                    onClick={() => {
+                      setSelectedTier(null);
+                      setOrderError(null);
+                    }}
                     className="text-stone-500 hover:underline cursor-pointer"
                   >
                     Cancel
