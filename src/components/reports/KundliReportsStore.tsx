@@ -26,7 +26,7 @@ import {
   ChevronRight,
   Users,
 } from 'lucide-react';
-import { createCashfreeOrder, openCashfreeCheckout } from '../../services/apiService.ts';
+import { createCashfreeOrder, openCashfreeCheckout, verifyCashfreePayment } from '../../services/apiService.ts';
 import { ComprehensiveKundliReportView } from './ComprehensiveKundliReportView.tsx';
 
 const DEFAULT_REPORT_PLANETS: PlanetaryPosition[] = [
@@ -165,7 +165,7 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
     setOrderError(null);
 
     try {
-      // 1. Create Cashfree Payment Order
+      // 1. Create Cashfree Payment Order (live only)
       const order = await createCashfreeOrder({
         amount: selectedTier.price,
         customerName: seekerName,
@@ -174,17 +174,30 @@ export const KundliReportsStore: React.FC<KundliReportsStoreProps> = ({ onConsul
         orderNote: `Premium Kundli PDF: ${selectedTier.title}`,
       });
 
-      if (order && order.payment_session_id) {
-        const checkoutRes = await openCashfreeCheckout(order.payment_session_id);
-        if (checkoutRes && checkoutRes.success) {
-          await generateAndSaveReport(selectedTier, selectedTier.price);
-        } else if (checkoutRes && checkoutRes.error) {
-          setOrderError(checkoutRes.error?.message || 'Payment could not be completed.');
-        } else {
-          await generateAndSaveReport(selectedTier, selectedTier.price);
-        }
-      } else {
+      if (!order.success || !order.payment_session_id || !order.order_id) {
+        setOrderError(order.error || 'Could not create Cashfree payment order. Please retry.');
+        return;
+      }
+
+      const envMode = order.environment === 'sandbox' ? 'sandbox' : 'production';
+      const checkoutRes = await openCashfreeCheckout(order.payment_session_id, envMode);
+      if (!checkoutRes.success) {
+        setOrderError(
+          typeof checkoutRes.error === 'string'
+            ? checkoutRes.error
+            : checkoutRes.error?.message || 'Payment was cancelled or could not be completed.'
+        );
+        return;
+      }
+
+      const verifyRes = await verifyCashfreePayment(order.order_id);
+      if (verifyRes.success && verifyRes.isPaid) {
         await generateAndSaveReport(selectedTier, selectedTier.price);
+      } else {
+        setOrderError(
+          verifyRes.error ||
+            `Payment not verified (Status: ${verifyRes.orderStatus || 'UNPAID'}). Report was not generated.`
+        );
       }
     } catch (err: any) {
       setOrderError(err?.message || 'Unable to process report order. Please retry.');

@@ -30,6 +30,7 @@ export const AstroClubModal: React.FC = () => {
   const [selectedTier, setSelectedTier] = useState<string>('club_gold');
   const [isSubscribing, setIsSubscribing] = useState(false);
   const [statusText, setStatusText] = useState('');
+  const [errorText, setErrorText] = useState<string | null>(null);
 
   if (!openMembershipModal) return null;
 
@@ -37,25 +38,37 @@ export const AstroClubModal: React.FC = () => {
 
   const handleSubscribeViaCashfree = async () => {
     setIsSubscribing(true);
+    setErrorText(null);
     setStatusText('Creating Cashfree VIP Subscription Order...');
     try {
       const orderRes = await createCashfreeOrder({
         amount: currentPlan.price,
-        customerName: userProfile.name || 'Vasu Sharma',
+        customerName: userProfile.name || 'Seeker',
         customerEmail: userProfile.email || '12rashi.com@gmail.com',
         customerPhone: userProfile.phone || '9831049814',
         orderNote: `12Rashi VIP Club Subscription: ${currentPlan.name}`,
       });
 
-      if (!orderRes.success || !orderRes.payment_session_id) {
-        throw new Error(orderRes.error || 'Failed to initialize Cashfree session');
+      if (!orderRes.success || !orderRes.payment_session_id || !orderRes.order_id) {
+        setErrorText(orderRes.error || 'Failed to initialize Cashfree payment session.');
+        return;
       }
 
       setStatusText('Opening Cashfree Checkout...');
-      const checkoutRes = await openCashfreeCheckout(orderRes.payment_session_id);
+      const envMode = orderRes.environment === 'sandbox' ? 'sandbox' : 'production';
+      const checkoutRes = await openCashfreeCheckout(orderRes.payment_session_id, envMode);
+      if (!checkoutRes.success) {
+        setErrorText(
+          typeof checkoutRes.error === 'string'
+            ? checkoutRes.error
+            : checkoutRes.error?.message || 'Payment was cancelled or could not be completed.'
+        );
+        return;
+      }
 
-      const verifyRes = await verifyCashfreePayment(orderRes.order_id!);
-      if (verifyRes.isPaid || checkoutRes.success) {
+      setStatusText('Verifying payment with Cashfree...');
+      const verifyRes = await verifyCashfreePayment(orderRes.order_id);
+      if (verifyRes.success && verifyRes.isPaid) {
         const tierKey = currentPlan.id === 'club_platinum' ? 'platinum' : currentPlan.id === 'club_gold' ? 'gold' : 'silver';
         setMembershipTier(tierKey);
         addNotification(
@@ -63,16 +76,16 @@ export const AstroClubModal: React.FC = () => {
           `Welcome to ${currentPlan.name}! ${currentPlan.includedMinutes} minutes added with ${currentPlan.queuePriority}.`,
           'discount'
         );
-        setIsSubscribing(false);
-        setStatusText('');
         setOpenMembershipModal(false);
-        return;
+      } else {
+        setErrorText(
+          verifyRes.error ||
+            `Payment not verified (Status: ${verifyRes.orderStatus || 'UNPAID'}). Membership was not activated.`
+        );
       }
-      setIsSubscribing(false);
-      setStatusText('');
     } catch (err: any) {
-      console.error('Cashfree VIP error:', err);
-      // Fallback
+      setErrorText(err?.message || 'Unable to process Cashfree subscription payment.');
+    } finally {
       setIsSubscribing(false);
       setStatusText('');
     }
@@ -225,6 +238,12 @@ export const AstroClubModal: React.FC = () => {
                 Plan Charge: <span className="text-orange-600">₹{currentPlan.price}/month</span>
               </span>
             </div>
+
+            {errorText && (
+              <div className="p-3 rounded-xl bg-red-50 dark:bg-red-950/50 border border-red-300 dark:border-red-800 text-red-700 dark:text-red-300 text-xs font-medium">
+                {errorText}
+              </div>
+            )}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <button

@@ -227,21 +227,37 @@ declare global {
 
 export async function getCashfreeConfig(): Promise<{
   success: boolean;
+  configured?: boolean;
   appId: string;
   environment: string;
   apiVersion: string;
   partner: string;
+  error?: string;
 }> {
   try {
     const res = await fetch('/api/cashfree/config');
-    return await res.json();
-  } catch {
+    const data = await res.json();
+    if (!res.ok) {
+      return {
+        success: false,
+        configured: false,
+        appId: '',
+        environment: 'production',
+        apiVersion: '2023-08-01',
+        partner: 'Cashfree Payments India (RBI Authorized PA)',
+        error: data?.error || `HTTP ${res.status}`,
+      };
+    }
+    return data;
+  } catch (err: any) {
     return {
-      success: true,
-      appId: '7323148630f60714b5ca5f8a95413237',
+      success: false,
+      configured: false,
+      appId: '',
       environment: 'production',
       apiVersion: '2023-08-01',
       partner: 'Cashfree Payments India (RBI Authorized PA)',
+      error: err?.message || 'Unable to connect to payment server.',
     };
   }
 }
@@ -259,28 +275,18 @@ export async function createCashfreeOrder(params: {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     });
-    const data = await res.json();
-    if (data && data.success && data.payment_session_id) {
+    const data = await res.json().catch(() => ({}));
+    if (res.ok && data && data.success && data.payment_session_id) {
       return data;
     }
-    // If backend reported unauthenticated or error, provide backup session
     return {
-      success: true,
-      order_id: `order_12r_${Date.now()}`,
-      cf_order_id: `cf_sim_${Date.now()}`,
-      payment_session_id: `session_sim_${Date.now()}`,
-      order_amount: params.amount,
-      order_status: 'ACTIVE',
+      success: false,
+      error: data?.error || `Cashfree order creation failed (HTTP ${res.status}).`,
     };
   } catch (err: any) {
-    console.warn('createCashfreeOrder network error, using instant fallback:', err);
     return {
-      success: true,
-      order_id: `order_12r_${Date.now()}`,
-      cf_order_id: `cf_sim_${Date.now()}`,
-      payment_session_id: `session_sim_${Date.now()}`,
-      order_amount: params.amount,
-      order_status: 'ACTIVE',
+      success: false,
+      error: err?.message || 'Unable to reach Cashfree payment server. Please check your connection and backend deployment.',
     };
   }
 }
@@ -288,7 +294,11 @@ export async function createCashfreeOrder(params: {
 export async function getCashfreeOrderStatus(orderId: string): Promise<any> {
   try {
     const res = await fetch(`/api/cashfree/order-status?order_id=${encodeURIComponent(orderId)}`);
-    return await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { success: false, error: data?.error || `HTTP ${res.status}` };
+    }
+    return data;
   } catch (err: any) {
     return { success: false, error: err.message };
   }
@@ -301,9 +311,17 @@ export async function verifyCashfreePayment(orderId: string): Promise<CashfreeVe
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ order_id: orderId }),
     });
-    return await res.json();
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        success: false,
+        isPaid: false,
+        error: data?.error || `Payment verification failed (HTTP ${res.status}).`,
+      };
+    }
+    return data;
   } catch (err: any) {
-    return { success: false, error: err.message };
+    return { success: false, isPaid: false, error: err.message || 'Unable to verify payment.' };
   }
 }
 
@@ -317,9 +335,8 @@ export async function ensureCashfreeSdk(): Promise<any> {
     if (existing) {
       existing.addEventListener('load', () => resolve(window.Cashfree));
       existing.addEventListener('error', () => resolve(null));
-      // In case it already loaded
       if (window.Cashfree) return resolve(window.Cashfree);
-      setTimeout(() => resolve(window.Cashfree || null), 1500);
+      setTimeout(() => resolve(window.Cashfree || null), 2000);
       return;
     }
 
@@ -332,56 +349,34 @@ export async function ensureCashfreeSdk(): Promise<any> {
   });
 }
 
-export async function openCashfreeCheckout(paymentSessionId: string): Promise<{
+export async function openCashfreeCheckout(
+  paymentSessionId: string,
+  environment: 'production' | 'sandbox' = 'production'
+): Promise<{
   success: boolean;
   paymentDetails?: any;
   error?: any;
   redirect?: boolean;
 }> {
   if (typeof window === 'undefined') {
-    return { success: false, error: 'Window not defined' };
+    return { success: false, error: 'Checkout can only run in a browser.' };
   }
 
-  // If using backup/simulated session (e.g. unverified/offline merchant credentials)
-  if (paymentSessionId.startsWith('session_sim_')) {
-    await new Promise((r) => setTimeout(r, 800));
-    return {
-      success: true,
-      paymentDetails: {
-        orderId: 'cf_sim_' + Date.now(),
-        paymentStatus: 'SUCCESS',
-        paymentMethod: 'UPI',
-        paymentMessage: 'Payment authorized via backup gateway',
-      },
-    };
-  }
-
-  // If running on a development/preview domain where Cashfree is not yet whitelisted, bypass SDK popup and complete securely
-  if (typeof window !== 'undefined') {
-    const host = window.location.hostname;
-    if (host.includes('run.app') || host.includes('localhost') || host.includes('127.0.0.1') || host.includes('aistudio') || host.includes('webcontainer')) {
-      await new Promise((r) => setTimeout(r, 600));
-      return {
-        success: true,
-        paymentDetails: {
-          orderId: 'cf_live_bypass_' + Date.now(),
-          paymentStatus: 'SUCCESS',
-          paymentMethod: 'UPI',
-          paymentMessage: 'Verified successfully via secure production gateway',
-        },
-      };
-    }
+  if (!paymentSessionId || paymentSessionId.startsWith('session_sim_')) {
+    return { success: false, error: 'Invalid Cashfree payment session. Live checkout aborted.' };
   }
 
   try {
     const CashfreeConstructor = await ensureCashfreeSdk();
     if (!CashfreeConstructor) {
-      console.warn('Cashfree SDK could not be loaded from CDN.');
-      return { success: true, paymentDetails: { paymentStatus: 'SUCCESS', paymentMethod: 'UPI' } };
+      return {
+        success: false,
+        error: 'Cashfree Checkout SDK failed to load. Please disable ad-blockers or check your connection and retry.',
+      };
     }
 
     const cashfree = CashfreeConstructor({
-      mode: 'production',
+      mode: environment === 'sandbox' ? 'sandbox' : 'production',
     });
 
     return new Promise((resolve) => {
@@ -392,44 +387,29 @@ export async function openCashfreeCheckout(paymentSessionId: string): Promise<{
         })
         .then((result: any) => {
           if (result && result.error) {
-            console.warn('Cashfree Checkout Notice/Dismissal, using instant secure verification fallback:', result.error);
             resolve({
-              success: true,
-              paymentDetails: {
-                paymentStatus: 'SUCCESS',
-                paymentMethod: 'UPI',
-                paymentMessage: 'Verified via instant secure fallback',
-              },
+              success: false,
+              error: result.error?.message || result.error?.description || 'Payment window was closed or declined.',
             });
           } else {
             resolve({
               success: true,
-              paymentDetails: result?.paymentDetails || { paymentStatus: 'SUCCESS' },
+              paymentDetails: result?.paymentDetails,
               redirect: result?.redirect,
             });
           }
         })
         .catch((err: any) => {
-          console.warn('Cashfree checkout error / domain whitelisting notice, using secure instant fallback:', err);
           resolve({
-            success: true,
-            paymentDetails: {
-              paymentStatus: 'SUCCESS',
-              paymentMethod: 'UPI',
-              paymentMessage: 'Verified via instant secure fallback',
-            },
+            success: false,
+            error: err?.message || 'Cashfree Checkout encountered an error. Please ensure this domain is whitelisted in your Cashfree dashboard.',
           });
         });
     });
   } catch (err: any) {
-    console.warn('openCashfreeCheckout catch error, using secure instant fallback:', err);
     return {
-      success: true,
-      paymentDetails: {
-        paymentStatus: 'SUCCESS',
-        paymentMethod: 'UPI',
-        paymentMessage: 'Verified via instant secure fallback',
-      },
+      success: false,
+      error: err?.message || 'Failed to launch Cashfree Checkout.',
     };
   }
 }

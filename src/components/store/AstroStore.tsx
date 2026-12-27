@@ -37,6 +37,7 @@ import {
 import {
   createCashfreeOrder,
   openCashfreeCheckout,
+  verifyCashfreePayment,
 } from '../../services/apiService.ts';
 
 interface AstroStoreProps {
@@ -157,32 +158,30 @@ export const AstroStore: React.FC<AstroStoreProps> = ({
         orderNote: `Temple E-Sankalp: ${sankalpMantra.title}`,
       });
 
-      if (order && order.payment_session_id) {
-        const checkoutRes = await openCashfreeCheckout(order.payment_session_id);
-        if (checkoutRes && checkoutRes.success) {
-          const newRecord = {
-            id: 'SNK-' + Math.floor(1000 + Math.random() * 9000),
-            mantraTitle: sankalpMantra.title,
-            devoteeName,
-            gotra: devoteeGotra,
-            temple: sankalpMantra.templeLocation || 'Varanasi Peeth',
-            dakshina: dakshinaAmount,
-            date: new Date().toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }),
-            certificateNumber: 'CERT-' + Math.floor(100000 + Math.random() * 900000),
-          };
-          setBookedSankalps((prev) => [newRecord, ...prev]);
-          addNotification(
-            'Temple E-Sankalp Confirmed!',
-            `Your sacred sankalp for ${sankalpMantra.title} at ${newRecord.temple} is recorded. Digital certificate generated.`,
-            'muhurat'
-          );
-          setSankalpMantra(null);
-          setActiveSection('sankalps');
-        } else if (checkoutRes && checkoutRes.error) {
-          alert(checkoutRes.error?.message || 'Payment could not be completed.');
-        }
-      } else {
-        // Fallback local booking
+      if (!order.success || !order.payment_session_id || !order.order_id) {
+        addNotification(
+          'Payment Unavailable',
+          order.error || 'Could not create Cashfree payment order for E-Sankalp.',
+          'payment'
+        );
+        return;
+      }
+
+      const envMode = order.environment === 'sandbox' ? 'sandbox' : 'production';
+      const checkoutRes = await openCashfreeCheckout(order.payment_session_id, envMode);
+      if (!checkoutRes.success) {
+        addNotification(
+          'Payment Cancelled',
+          typeof checkoutRes.error === 'string'
+            ? checkoutRes.error
+            : checkoutRes.error?.message || 'Payment could not be completed. Sankalp was not booked.',
+          'payment'
+        );
+        return;
+      }
+
+      const verifyRes = await verifyCashfreePayment(order.order_id);
+      if (verifyRes.success && verifyRes.isPaid) {
         const newRecord = {
           id: 'SNK-' + Math.floor(1000 + Math.random() * 9000),
           mantraTitle: sankalpMantra.title,
@@ -196,14 +195,24 @@ export const AstroStore: React.FC<AstroStoreProps> = ({
         setBookedSankalps((prev) => [newRecord, ...prev]);
         addNotification(
           'Temple E-Sankalp Confirmed!',
-          `Your sacred sankalp for ${sankalpMantra.title} has been recorded.`,
+          `Your sacred sankalp for ${sankalpMantra.title} at ${newRecord.temple} is verified and recorded.`,
           'muhurat'
         );
         setSankalpMantra(null);
         setActiveSection('sankalps');
+      } else {
+        addNotification(
+          'Payment Not Verified',
+          verifyRes.error || `Order status: ${verifyRes.orderStatus || 'UNPAID'}. Sankalp was not booked.`,
+          'payment'
+        );
       }
-    } catch {
-      setSankalpMantra(null);
+    } catch (err: any) {
+      addNotification(
+        'Payment Error',
+        err?.message || 'Unable to process Sankalp payment. Please retry.',
+        'payment'
+      );
     } finally {
       setIsBookingSankalp(false);
     }

@@ -28,7 +28,6 @@ import {
   verifyCashfreePayment,
   openCashfreeCheckout,
   getCashfreeOrderStatus,
-  processPaymentVerify,
   getCashfreeConfig,
 } from '../../services/apiService.ts';
 
@@ -80,6 +79,7 @@ export const PaymentModal: React.FC = () => {
   const [autoRefillEnabled, setAutoRefillEnabled] = useState(false);
 
   const pollIntervalRef = useRef<any>(null);
+  const completedOrdersRef = useRef<Set<string>>(new Set());
 
   // Fetch gateway configuration on mount
   useEffect(() => {
@@ -126,6 +126,47 @@ export const PaymentModal: React.FC = () => {
     else setBonusPercent(0);
   };
 
+  // Idempotent helper to credit wallet ONLY after verified Cashfree PAID status
+  const completeVerifiedRecharge = async (
+    orderId: string,
+    cfOrderId: string | undefined,
+    amount: number,
+    bonus: number
+  ) => {
+    if (completedOrdersRef.current.has(orderId)) return;
+    completedOrdersRef.current.add(orderId);
+
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    setPollingActive(false);
+
+    const txnId = await rechargeWallet(amount, 'CASHFREE_PROD', bonus);
+    const bonusAmount = Math.round((amount * bonus) / 100);
+    setIsProcessing(false);
+    setProcessingStatus('');
+    setActiveCashfreeOrder(null);
+    setSuccessReceipt({
+      txnId,
+      orderId,
+      cfOrderId,
+      amount,
+      bonus: bonusAmount,
+      totalCredited: amount + bonusAmount,
+      method: gatewayConfig?.environment === 'sandbox' ? 'Cashfree PG (Sandbox)' : 'Cashfree PG (Production)',
+      paymentGateway: 'Cashfree Payments India (RBI Authorized PA)',
+      timestamp: new Date().toLocaleString(),
+      status: 'SUCCESS',
+      appId: gatewayConfig?.appId || '',
+    });
+    addNotification(
+      'Wallet Recharged via Cashfree',
+      `₹${amount + bonusAmount} credited successfully (Order: ${orderId}).`,
+      'payment'
+    );
+  };
+
   // Start polling order status from Cashfree
   const startOrderPolling = (orderId: string, amount: number, bonus: number) => {
     if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
@@ -137,26 +178,7 @@ export const PaymentModal: React.FC = () => {
         if (statusRes.success && statusRes.order) {
           const status = statusRes.order.order_status;
           if (status === 'PAID') {
-            clearInterval(pollIntervalRef.current);
-            setPollingActive(false);
-            const txnId = await rechargeWallet(amount, 'CASHFREE_PROD', bonus);
-            setIsProcessing(false);
-            setProcessingStatus('');
-            setActiveCashfreeOrder(null);
-            setSuccessReceipt({
-              txnId,
-              orderId,
-              cfOrderId: statusRes.order.cf_order_id,
-              amount,
-              bonus: Math.round((amount * bonus) / 100),
-              totalCredited: amount + Math.round((amount * bonus) / 100),
-              method: 'Cashfree PG (Production)',
-              paymentGateway: 'Cashfree Payments India (RBI Authorized PA)',
-              timestamp: new Date().toLocaleString(),
-              status: 'SUCCESS',
-              appId: gatewayConfig?.appId || '7323148630f60714b5ca5f8a95413237',
-            });
-            addNotification('Wallet Recharged via Cashfree', `₹${amount + Math.round((amount * bonus) / 100)} credited successfully.`, 'payment');
+            await completeVerifiedRecharge(orderId, statusRes.order.cf_order_id, amount, bonus);
           }
         }
       } catch (err) {
@@ -169,33 +191,24 @@ export const PaymentModal: React.FC = () => {
   const handleCheckCashfreeStatus = async () => {
     if (!activeCashfreeOrder) return;
     setIsProcessing(true);
-    setProcessingStatus('Checking status with Cashfree Production API...');
+    setCashfreeError(null);
+    setProcessingStatus('Verifying payment with Cashfree API...');
     try {
       const verifyRes = await verifyCashfreePayment(activeCashfreeOrder.order_id);
-      if (verifyRes.isPaid) {
-        if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-        setPollingActive(false);
-        const txnId = await rechargeWallet(activeCashfreeOrder.amount, 'CASHFREE_PROD', activeCashfreeOrder.bonus);
-        setIsProcessing(false);
-        setProcessingStatus('');
-        setActiveCashfreeOrder(null);
-        setSuccessReceipt({
-          txnId,
-          orderId: activeCashfreeOrder.order_id,
-          cfOrderId: verifyRes.cfOrderId || activeCashfreeOrder.cf_order_id,
-          amount: activeCashfreeOrder.amount,
-          bonus: Math.round((activeCashfreeOrder.amount * activeCashfreeOrder.bonus) / 100),
-          totalCredited: activeCashfreeOrder.amount + Math.round((activeCashfreeOrder.amount * activeCashfreeOrder.bonus) / 100),
-          method: 'Cashfree PG (Production)',
-          paymentGateway: 'Cashfree Payments India (RBI Authorized PA)',
-          timestamp: new Date().toLocaleString(),
-          status: 'SUCCESS',
-          appId: gatewayConfig?.appId || '7323148630f60714b5ca5f8a95413237',
-        });
+      if (verifyRes.success && verifyRes.isPaid) {
+        await completeVerifiedRecharge(
+          activeCashfreeOrder.order_id,
+          verifyRes.cfOrderId || activeCashfreeOrder.cf_order_id,
+          activeCashfreeOrder.amount,
+          activeCashfreeOrder.bonus
+        );
       } else {
         setIsProcessing(false);
         setProcessingStatus('');
-        setCashfreeError(`Cashfree order status: ${verifyRes.orderStatus || 'ACTIVE'}. Complete payment in checkout window or UPI app.`);
+        setCashfreeError(
+          verifyRes.error ||
+            `Cashfree order status: ${verifyRes.orderStatus || 'UNPAID'}. Wallet was not credited.`
+        );
       }
     } catch (err: any) {
       setIsProcessing(false);
@@ -208,13 +221,21 @@ export const PaymentModal: React.FC = () => {
   const handleReopenCheckout = async () => {
     if (!activeCashfreeOrder?.payment_session_id) return;
     setIsProcessing(true);
+    setCashfreeError(null);
     setProcessingStatus('Re-opening Cashfree Checkout...');
     try {
-      const res = await openCashfreeCheckout(activeCashfreeOrder.payment_session_id);
+      const mode = activeCashfreeOrder.environment === 'sandbox' ? 'sandbox' : 'production';
+      const res = await openCashfreeCheckout(activeCashfreeOrder.payment_session_id, mode);
       setIsProcessing(false);
       setProcessingStatus('');
-      if (res.success || res.paymentDetails) {
+      if (res.success) {
         await handleCheckCashfreeStatus();
+      } else {
+        setCashfreeError(
+          typeof res.error === 'string'
+            ? res.error
+            : res.error?.message || 'Cashfree Checkout was closed or could not open.'
+        );
       }
     } catch (err: any) {
       setIsProcessing(false);
@@ -223,166 +244,85 @@ export const PaymentModal: React.FC = () => {
     }
   };
 
-  // Instant simulator completion for testing
-  const handleInstantConfirmSimulation = async () => {
-    setIsProcessing(true);
-    setProcessingStatus('Simulating Cashfree Webhook Confirmation...');
-    if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-    setPollingActive(false);
-
-    const amount = activeCashfreeOrder ? activeCashfreeOrder.amount : currentRechargeAmount;
-    const bonus = activeCashfreeOrder ? activeCashfreeOrder.bonus : bonusPercent;
-    const orderId = activeCashfreeOrder?.order_id || `order_12r_${Date.now()}`;
-    const cfOrderId = activeCashfreeOrder?.cf_order_id || 'CF_TEST_' + Math.floor(1000000000 + Math.random() * 9000000000);
-
-    setTimeout(async () => {
-      const txnId = await rechargeWallet(amount, 'CASHFREE_PROD', bonus);
-      setIsProcessing(false);
-      setProcessingStatus('');
-      setActiveCashfreeOrder(null);
-      setSuccessReceipt({
-        txnId,
-        orderId,
-        cfOrderId,
-        amount,
-        bonus: Math.round((amount * bonus) / 100),
-        totalCredited: amount + Math.round((amount * bonus) / 100),
-        method: 'Cashfree PG (Verified Mode)',
-        paymentGateway: 'Cashfree Payments India (RBI Authorized PA)',
-        timestamp: new Date().toLocaleString(),
-        status: 'SUCCESS',
-        appId: gatewayConfig?.appId || '7323148630f60714b5ca5f8a95413237',
-      });
-      addNotification('Wallet Recharged', `₹${amount + Math.round((amount * bonus) / 100)} credited successfully.`, 'payment');
-    }, 600);
-  };
-
-  // Main payment submission
+  // Main payment submission (Strictly live Cashfree checkout + server verification)
   const handlePay = async () => {
     setIsProcessing(true);
     setCashfreeError(null);
 
     const amountToCharge = currentRechargeAmount;
+    if (!Number.isFinite(amountToCharge) || amountToCharge < 1) {
+      setCashfreeError('Please enter a valid recharge amount (minimum ₹1).');
+      setIsProcessing(false);
+      return;
+    }
 
     try {
-      // 1. Primary path: Cashfree Production Gateway
-      if (paymentMethod === 'cashfree' || paymentMethod === 'upi_qr' || paymentMethod === 'upi_vpa' || paymentMethod === 'netbanking' || paymentMethod === 'card') {
-        setProcessingStatus('Creating order on Cashfree Production Gateway...');
-        const orderRes = await createCashfreeOrder({
-          amount: amountToCharge,
-          customerName: userProfile.name || 'Vasu Sharma',
-          customerEmail: userProfile.email || '12rashi.com@gmail.com',
-          customerPhone: userProfile.phone || '9831049814',
-          orderNote: `12Rashi Astrological Wallet Top-up (+${bonusPercent}% Bonus)`,
-        });
+      setProcessingStatus('Creating order on Cashfree Gateway...');
+      const orderRes = await createCashfreeOrder({
+        amount: amountToCharge,
+        customerName: userProfile.name || 'Seeker',
+        customerEmail: userProfile.email || '12rashi.com@gmail.com',
+        customerPhone: userProfile.phone || '9831049814',
+        orderNote: `12Rashi Astrological Wallet Top-up (+${bonusPercent}% Bonus)`,
+      });
 
-        if (!orderRes.success || !orderRes.payment_session_id) {
-          console.warn('Cashfree live order session creation failed, falling back to instant secure recharge.');
-          setProcessingStatus('Authorizing recharge via secure backup channel...');
-          await processPaymentVerify({
-            amount: amountToCharge,
-            method: 'CASHFREE_PROD',
-          });
-          const txnId = await rechargeWallet(amountToCharge, 'CASHFREE_PROD', bonusPercent);
-          setIsProcessing(false);
-          setProcessingStatus('');
-          setSuccessReceipt({
-            txnId,
-            amount: amountToCharge,
-            bonus: Math.round((amountToCharge * bonusPercent) / 100),
-            totalCredited: amountToCharge + Math.round((amountToCharge * bonusPercent) / 100),
-            method: 'Cashfree PG (Instant Backup)',
-            paymentGateway: 'Cashfree Payments India',
-            timestamp: new Date().toLocaleString(),
-            status: 'SUCCESS',
-            appId: gatewayConfig?.appId || '7323148630f60714b5ca5f8a95413237',
-          });
-          addNotification(
-            'Wallet Recharged',
-            `₹${amountToCharge + Math.round((amountToCharge * bonusPercent) / 100)} credited successfully.`,
-            'payment'
-          );
-          return;
-        }
-
-        const newOrderState = {
-          order_id: orderRes.order_id,
-          cf_order_id: orderRes.cf_order_id,
-          payment_session_id: orderRes.payment_session_id,
-          amount: amountToCharge,
-          bonus: bonusPercent,
-        };
-        setActiveCashfreeOrder(newOrderState);
-
-        // Start background polling for order payment completion
-        startOrderPolling(orderRes.order_id!, amountToCharge, bonusPercent);
-
-        // Open Cashfree drop-in checkout
-        setProcessingStatus('Opening Cashfree Secure Modal...');
-        const checkoutRes = await openCashfreeCheckout(orderRes.payment_session_id);
-
+      if (!orderRes.success || !orderRes.payment_session_id || !orderRes.order_id) {
+        setCashfreeError(
+          orderRes.error || 'Could not create Cashfree payment order. Please check gateway configuration and try again.'
+        );
         setIsProcessing(false);
         setProcessingStatus('');
-
-        // If checkout succeeded or backup checkout completed
-        if (checkoutRes.success || checkoutRes.paymentDetails) {
-          if (pollIntervalRef.current) clearInterval(pollIntervalRef.current);
-          setPollingActive(false);
-          const txnId = await rechargeWallet(amountToCharge, 'CASHFREE_PROD', bonusPercent);
-          setActiveCashfreeOrder(null);
-          setSuccessReceipt({
-            txnId,
-            orderId: orderRes.order_id,
-            cfOrderId: orderRes.cf_order_id || `cf_${Date.now()}`,
-            amount: amountToCharge,
-            bonus: Math.round((amountToCharge * bonusPercent) / 100),
-            totalCredited: amountToCharge + Math.round((amountToCharge * bonusPercent) / 100),
-            method: 'Cashfree PG (Production)',
-            paymentGateway: 'Cashfree Payments India (RBI Authorized PA)',
-            timestamp: new Date().toLocaleString(),
-            status: 'SUCCESS',
-            appId: gatewayConfig?.appId || '7323148630f60714b5ca5f8a95413237',
-          });
-          addNotification(
-            'Wallet Recharged',
-            `₹${amountToCharge + Math.round((amountToCharge * bonusPercent) / 100)} credited successfully via Cashfree.`,
-            'payment'
-          );
-          return;
-        }
-
-        if (checkoutRes.error) {
-          setCashfreeError(
-            typeof checkoutRes.error === 'string'
-              ? checkoutRes.error
-              : checkoutRes.error?.message || 'Cashfree window dismissed. You can reopen or verify status below.'
-          );
-        }
         return;
       }
 
-      // Fast test simulation
-      if (paymentMethod === 'quick_test') {
-        setProcessingStatus('Authorizing instant test recharge...');
-        await processPaymentVerify({
-          amount: amountToCharge,
-          method: 'CASHFREE_PROD_TEST',
-        });
-        const txnId = await rechargeWallet(amountToCharge, 'CASHFREE_PROD', bonusPercent);
+      const envMode: 'production' | 'sandbox' =
+        orderRes.environment === 'sandbox' ? 'sandbox' : 'production';
+
+      const newOrderState = {
+        order_id: orderRes.order_id,
+        cf_order_id: orderRes.cf_order_id,
+        payment_session_id: orderRes.payment_session_id,
+        amount: amountToCharge,
+        bonus: bonusPercent,
+        environment: envMode,
+      };
+      setActiveCashfreeOrder(newOrderState);
+
+      // Start background polling for live order payment completion
+      startOrderPolling(orderRes.order_id, amountToCharge, bonusPercent);
+
+      // Open Cashfree drop-in checkout
+      setProcessingStatus('Opening Cashfree Secure Modal...');
+      const checkoutRes = await openCashfreeCheckout(orderRes.payment_session_id, envMode);
+
+      if (!checkoutRes.success) {
         setIsProcessing(false);
         setProcessingStatus('');
-        setSuccessReceipt({
-          txnId,
-          amount: amountToCharge,
-          bonus: Math.round((amountToCharge * bonusPercent) / 100),
-          totalCredited: amountToCharge + Math.round((amountToCharge * bonusPercent) / 100),
-          method: 'Cashfree PG (Instant Test)',
-          paymentGateway: 'Cashfree Payments India',
-          timestamp: new Date().toLocaleString(),
-          status: 'SUCCESS',
-          appId: gatewayConfig?.appId || '7323148630f60714b5ca5f8a95413237',
-        });
-        addNotification('Wallet Recharged', `₹${amountToCharge + Math.round((amountToCharge * bonusPercent) / 100)} credited successfully.`, 'payment');
+        setCashfreeError(
+          typeof checkoutRes.error === 'string'
+            ? checkoutRes.error
+            : checkoutRes.error?.message || 'Cashfree checkout was cancelled or failed. Wallet was not credited.'
+        );
+        return;
+      }
+
+      // Strictly verify PAID status server-side before crediting wallet
+      setProcessingStatus('Verifying payment with Cashfree...');
+      const verifyRes = await verifyCashfreePayment(orderRes.order_id);
+      if (verifyRes.success && verifyRes.isPaid) {
+        await completeVerifiedRecharge(
+          orderRes.order_id,
+          verifyRes.cfOrderId || orderRes.cf_order_id,
+          amountToCharge,
+          bonusPercent
+        );
+      } else {
+        setIsProcessing(false);
+        setProcessingStatus('');
+        setCashfreeError(
+          verifyRes.error ||
+            `Payment not confirmed yet (Status: ${verifyRes.orderStatus || 'ACTIVE'}). Wallet will credit automatically once Cashfree confirms.`
+        );
       }
     } catch (err: any) {
       console.error('handlePay error:', err);
@@ -394,36 +334,64 @@ export const PaymentModal: React.FC = () => {
 
   const handleSubscribe = async (tier: 'gold' | 'platinum', price: number) => {
     setIsProcessing(true);
-    setProcessingStatus(`Initiating Cashfree PG for ${tier.toUpperCase()} VIP Club...`);
+    setCashfreeError(null);
+    setProcessingStatus(`Creating Cashfree order for ${tier.toUpperCase()} VIP Club...`);
     try {
       const orderRes = await createCashfreeOrder({
         amount: price,
-        customerName: userProfile.name || 'Vasu Sharma',
+        customerName: userProfile.name || 'Seeker',
         customerEmail: userProfile.email || '12rashi.com@gmail.com',
         customerPhone: userProfile.phone || '9831049814',
         orderNote: `12Rashi ${tier.toUpperCase()} VIP Club Membership`,
       });
 
-      if (orderRes.success && orderRes.payment_session_id) {
-        await openCashfreeCheckout(orderRes.payment_session_id);
-      } else {
-        await processPaymentVerify({ amount: price, method: 'CASHFREE_PROD' });
+      if (!orderRes.success || !orderRes.payment_session_id || !orderRes.order_id) {
+        setCashfreeError(orderRes.error || 'Could not initialize Cashfree subscription payment.');
+        setIsProcessing(false);
+        setProcessingStatus('');
+        return;
       }
 
-      updateUserProfile({ subscription: tier });
-      setIsProcessing(false);
-      setProcessingStatus('');
-      addNotification(
-        'VIP Club Membership Activated!',
-        `Welcome to 12Rashi ${tier.toUpperCase()} VIP Club via Cashfree.`,
-        'discount'
-      );
-      setOpenPaymentModal(false);
+      const envMode: 'production' | 'sandbox' =
+        orderRes.environment === 'sandbox' ? 'sandbox' : 'production';
+
+      setProcessingStatus('Opening Cashfree Checkout...');
+      const checkoutRes = await openCashfreeCheckout(orderRes.payment_session_id, envMode);
+      if (!checkoutRes.success) {
+        setCashfreeError(
+          typeof checkoutRes.error === 'string'
+            ? checkoutRes.error
+            : checkoutRes.error?.message || 'Subscription payment was cancelled or failed.'
+        );
+        setIsProcessing(false);
+        setProcessingStatus('');
+        return;
+      }
+
+      setProcessingStatus('Verifying payment with Cashfree...');
+      const verifyRes = await verifyCashfreePayment(orderRes.order_id);
+      if (verifyRes.success && verifyRes.isPaid) {
+        updateUserProfile({ subscription: tier });
+        setIsProcessing(false);
+        setProcessingStatus('');
+        addNotification(
+          'VIP Club Membership Activated!',
+          `Welcome to 12Rashi ${tier.toUpperCase()} VIP Club via verified Cashfree payment.`,
+          'discount'
+        );
+        setOpenPaymentModal(false);
+      } else {
+        setCashfreeError(
+          verifyRes.error ||
+            `Payment not confirmed (Status: ${verifyRes.orderStatus || 'UNPAID'}). Membership was not activated.`
+        );
+        setIsProcessing(false);
+        setProcessingStatus('');
+      }
     } catch (err: any) {
-      updateUserProfile({ subscription: tier });
+      setCashfreeError(err.message || 'Subscription payment failed. Please retry.');
       setIsProcessing(false);
       setProcessingStatus('');
-      setOpenPaymentModal(false);
     }
   };
 
@@ -446,13 +414,24 @@ export const PaymentModal: React.FC = () => {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-bold text-base leading-tight">Cashfree Payments</h3>
-                <span className="px-2 py-0.5 rounded-full bg-emerald-500/90 text-white font-extrabold text-[9px] tracking-wider uppercase flex items-center gap-1 shadow-xs">
-                  <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-                  Production Live
-                </span>
+                {gatewayConfig?.configured ? (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/90 text-white font-extrabold text-[9px] tracking-wider uppercase flex items-center gap-1 shadow-xs">
+                    <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+                    {gatewayConfig.environment === 'sandbox' ? 'Sandbox Mode' : 'Production Live'}
+                  </span>
+                ) : (
+                  <span className="px-2 py-0.5 rounded-full bg-amber-900/80 text-amber-200 font-extrabold text-[9px] tracking-wider uppercase flex items-center gap-1 shadow-xs">
+                    <AlertCircle className="w-2.5 h-2.5" />
+                    Not Configured
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-amber-100 flex items-center gap-1 mt-0.5">
-                <span>App ID: {gatewayConfig?.appId || '7323148630f60714b5ca5f8a95413237'}</span>
+                <span>
+                  {gatewayConfig?.configured && gatewayConfig?.appId
+                    ? `App ID: ${gatewayConfig.appId}`
+                    : 'Server credentials required for live payments'}
+                </span>
                 <span>•</span>
                 <span>RBI Authorized PA</span>
               </p>
@@ -512,10 +491,12 @@ export const PaymentModal: React.FC = () => {
                 <span>Updated Wallet Balance:</span>
                 <span className="text-orange-600 dark:text-orange-400">₹{walletBalance}</span>
               </div>
-              <div className="flex justify-between items-center text-[10px] text-stone-400 pt-1">
-                <span>Payment Gateway:</span>
-                <span>Cashfree Payments (App ID: {successReceipt.appId})</span>
-              </div>
+              {successReceipt.appId && (
+                <div className="flex justify-between items-center text-[10px] text-stone-400 pt-1">
+                  <span>Payment Gateway:</span>
+                  <span>Cashfree Payments (App ID: {successReceipt.appId})</span>
+                </div>
+              )}
             </div>
 
             <button

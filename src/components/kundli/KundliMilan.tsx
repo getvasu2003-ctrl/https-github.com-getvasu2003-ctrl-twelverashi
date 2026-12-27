@@ -155,7 +155,7 @@ export const KundliMilan: React.FC<KundliMilanProps> = ({ onConsultClick }) => {
       }
     }
 
-    // Cashfree PG Flow
+    // Cashfree PG Flow (Strictly Live Verified)
     setIsPurchasingDossier(true);
     try {
       const orderRes = await createCashfreeOrder({
@@ -166,26 +166,50 @@ export const KundliMilan: React.FC<KundliMilanProps> = ({ onConsultClick }) => {
         orderNote: `12Rashi Kundli Milan Dossier: ${boyName} & ${girlName}`,
       });
 
-      if (orderRes.success && orderRes.payment_session_id) {
-        const checkout = await openCashfreeCheckout(orderRes.payment_session_id);
-        const verify = await verifyCashfreePayment(orderRes.order_id!);
-        if (verify.isPaid || checkout.success) {
-          setDossierUnlocked(true);
-          setShowDossierModal(true);
-          addNotification(
-            'Dossier Unlocked!',
-            `Payment of ₹${price} verified via Cashfree PG. Certificate: ${certNumber}`,
-            'payment'
-          );
-        }
-      } else {
-        // Test fallback for seamless demo
+      if (!orderRes.success || !orderRes.payment_session_id || !orderRes.order_id) {
+        addNotification(
+          'Payment Unavailable',
+          orderRes.error || 'Could not create Cashfree payment order. Please try again.',
+          'payment'
+        );
+        return;
+      }
+
+      const envMode = orderRes.environment === 'sandbox' ? 'sandbox' : 'production';
+      const checkout = await openCashfreeCheckout(orderRes.payment_session_id, envMode);
+      if (!checkout.success) {
+        addNotification(
+          'Payment Cancelled',
+          typeof checkout.error === 'string'
+            ? checkout.error
+            : checkout.error?.message || 'Cashfree checkout was closed before payment completed.',
+          'payment'
+        );
+        return;
+      }
+
+      const verify = await verifyCashfreePayment(orderRes.order_id);
+      if (verify.success && verify.isPaid) {
         setDossierUnlocked(true);
         setShowDossierModal(true);
+        addNotification(
+          'Dossier Unlocked!',
+          `Payment of ₹${price} verified via Cashfree PG. Certificate: ${certNumber}`,
+          'payment'
+        );
+      } else {
+        addNotification(
+          'Payment Not Verified',
+          verify.error || `Order status: ${verify.orderStatus || 'UNPAID'}. Dossier was not unlocked.`,
+          'payment'
+        );
       }
-    } catch {
-      setDossierUnlocked(true);
-      setShowDossierModal(true);
+    } catch (err: any) {
+      addNotification(
+        'Payment Error',
+        err?.message || 'Unable to process Cashfree payment right now.',
+        'payment'
+      );
     } finally {
       setIsPurchasingDossier(false);
     }

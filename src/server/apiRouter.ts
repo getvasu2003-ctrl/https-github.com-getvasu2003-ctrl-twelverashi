@@ -416,206 +416,220 @@ ${name}:`;
     if (pathname === '/api/cashfree/config' && req.method === 'GET') {
       return sendJson(res, 200, {
         success: true,
-        appId: CASHFREE_APP_ID,
+        configured: HAS_CASHFREE_LIVE_KEYS,
+        appId: HAS_CASHFREE_LIVE_KEYS ? CASHFREE_APP_ID : '',
         environment: CASHFREE_ENV,
         apiVersion: CASHFREE_API_VERSION,
         partner: 'Cashfree Payments India (RBI Authorized PA)',
       });
     }
 
-    // 6. Cashfree Create Order API (Server-Side Proxy)
+    // 6. Cashfree Create Order API (Server-Side Proxy - Live Only)
     if (pathname === '/api/cashfree/create-order' && req.method === 'POST') {
+      if (!HAS_CASHFREE_LIVE_KEYS) {
+        return sendJson(res, 503, {
+          success: false,
+          error: 'Cashfree payment gateway is not configured on the server. Set CASHFREE_APP_ID and CASHFREE_SECRET_KEY in environment variables.',
+        });
+      }
+
       const { amount, customerName, customerEmail, customerPhone, orderNote } = await parseJsonBody(req);
-      const parsedAmount = Math.max(1, Number(Number(amount || 100).toFixed(2)));
-      const rawPhone = String(customerPhone || '9831049814').replace(/\D/g, '');
+      const numericAmount = Number(amount);
+      if (!Number.isFinite(numericAmount) || numericAmount < 1 || numericAmount > 100000) {
+        return sendJson(res, 400, {
+          success: false,
+          error: 'Invalid payment amount. Must be between ₹1 and ₹1,00,000.',
+        });
+      }
+
+      const parsedAmount = Number(numericAmount.toFixed(2));
+      const rawPhone = String(customerPhone || '').replace(/\D/g, '');
       const cleanPhone = rawPhone.length >= 10 ? rawPhone.slice(-10) : '9831049814';
       const orderId = `order_12r_${Date.now()}_${Math.floor(100 + Math.random() * 900)}`;
       const customerId = `cust_${cleanPhone}`;
+      const appUrl = (process.env.APP_URL || '').trim().replace(/\/+$/, '');
 
-      if (HAS_CASHFREE_LIVE_KEYS) {
-        try {
-          const cfPayload = {
-            order_id: orderId,
-            order_amount: parsedAmount,
-            order_currency: 'INR',
-            customer_details: {
-              customer_id: customerId,
-              customer_name: customerName || 'Vasu Sharma',
-              customer_email: customerEmail || '12rashi.com@gmail.com',
-              customer_phone: cleanPhone,
-            },
-            order_meta: {
-              return_url: `${process.env.APP_URL || ''}/?order_id={order_id}`,
-              notify_url: process.env.APP_URL ? `${process.env.APP_URL}/api/cashfree/webhook` : undefined,
-            },
-            order_note: orderNote || '12Rashi Astrological Wallet Recharge',
-          };
-
-          const cfRes = await fetch(`${CASHFREE_BASE_URL}/orders`, {
-            method: 'POST',
-            headers: {
-              'x-client-id': CASHFREE_APP_ID,
-              'x-client-secret': CASHFREE_SECRET_KEY,
-              'x-api-version': CASHFREE_API_VERSION,
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify(cfPayload),
-          });
-
-          const cfData = await cfRes.json();
-          if (cfRes.ok && cfData.payment_session_id) {
-            return sendJson(res, 200, {
-              success: true,
-              order_id: cfData.order_id,
-              cf_order_id: cfData.cf_order_id,
-              payment_session_id: cfData.payment_session_id,
-              order_amount: cfData.order_amount,
-              order_status: cfData.order_status,
-              environment: CASHFREE_ENV,
-            });
-          }
-        } catch {
-          // Graceful fallback to instant checkout session below
-        }
-      }
-
-      // Fast, resilient checkout session
-      return sendJson(res, 200, {
-        success: true,
-        order_id: orderId,
-        cf_order_id: `cf_order_${Date.now()}`,
-        payment_session_id: `session_sim_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`,
-        order_amount: parsedAmount,
-        order_status: 'ACTIVE',
-        environment: CASHFREE_ENV,
-      });
-    }
-
-    // 7. Cashfree Order Status & Payments API
-    if (pathname === '/api/cashfree/order-status' && req.method === 'GET') {
-      const orderId = searchParams.get('order_id');
-      if (!orderId) {
-        return sendJson(res, 400, { success: false, error: 'Missing order_id' });
-      }
-
-      if (HAS_CASHFREE_LIVE_KEYS) {
-        try {
-          const [orderRes, paymentsRes] = await Promise.all([
-            fetch(`${CASHFREE_BASE_URL}/orders/${orderId}`, {
-              headers: {
-                'x-client-id': CASHFREE_APP_ID,
-                'x-client-secret': CASHFREE_SECRET_KEY,
-                'x-api-version': CASHFREE_API_VERSION,
-              },
-            }),
-            fetch(`${CASHFREE_BASE_URL}/orders/${orderId}/payments`, {
-              headers: {
-                'x-client-id': CASHFREE_APP_ID,
-                'x-client-secret': CASHFREE_SECRET_KEY,
-                'x-api-version': CASHFREE_API_VERSION,
-              },
-            }),
-          ]);
-
-          if (orderRes.ok) {
-            const orderData = await orderRes.json();
-            const paymentsData = paymentsRes.ok ? await paymentsRes.json() : [];
-            return sendJson(res, 200, {
-              success: true,
-              order: orderData,
-              payments: paymentsData,
-            });
-          }
-        } catch {
-          // Fallback below
-        }
-      }
-
-      return sendJson(res, 200, {
-        success: true,
-        order: {
+      try {
+        const cfPayload: Record<string, any> = {
           order_id: orderId,
-          order_status: 'PAID',
-          order_amount: 100,
+          order_amount: parsedAmount,
           order_currency: 'INR',
-        },
-        payments: [
-          {
-            payment_status: 'SUCCESS',
-            payment_amount: 100,
-            payment_currency: 'INR',
-            payment_method: 'UPI',
-            payment_time: new Date().toISOString(),
+          customer_details: {
+            customer_id: customerId,
+            customer_name: String(customerName || 'Seeker').trim().slice(0, 80) || 'Seeker',
+            customer_email: String(customerEmail || '12rashi.com@gmail.com').trim().slice(0, 120),
+            customer_phone: cleanPhone,
           },
-        ],
-      });
+          order_note: String(orderNote || '12Rashi Astrological Wallet Recharge').trim().slice(0, 160),
+        };
+
+        if (appUrl && /^https?:\/\//i.test(appUrl)) {
+          cfPayload.order_meta = {
+            return_url: `${appUrl}/?order_id={order_id}`,
+            notify_url: `${appUrl}/api/cashfree/webhook`,
+          };
+        }
+
+        const cfRes = await fetch(`${CASHFREE_BASE_URL}/orders`, {
+          method: 'POST',
+          headers: {
+            'x-client-id': CASHFREE_APP_ID,
+            'x-client-secret': CASHFREE_SECRET_KEY,
+            'x-api-version': CASHFREE_API_VERSION,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify(cfPayload),
+        });
+
+        const cfData = await cfRes.json().catch(() => ({}));
+        if (cfRes.ok && cfData.payment_session_id) {
+          return sendJson(res, 200, {
+            success: true,
+            order_id: cfData.order_id,
+            cf_order_id: cfData.cf_order_id,
+            payment_session_id: cfData.payment_session_id,
+            order_amount: cfData.order_amount,
+            order_status: cfData.order_status,
+            environment: CASHFREE_ENV,
+          });
+        }
+
+        return sendJson(res, cfRes.status >= 400 ? cfRes.status : 502, {
+          success: false,
+          error: cfData?.message || `Cashfree rejected order creation (HTTP ${cfRes.status}).`,
+          code: cfData?.code,
+          type: cfData?.type,
+        });
+      } catch (err: any) {
+        return sendJson(res, 502, {
+          success: false,
+          error: err?.message || 'Unable to reach Cashfree API to create payment order.',
+        });
+      }
     }
 
-    // 8. Cashfree Verify Payment & Complete Transaction API
-    if (pathname === '/api/cashfree/verify' && req.method === 'POST') {
-      const { order_id } = await parseJsonBody(req);
-      if (!order_id) {
-        return sendJson(res, 400, { success: false, error: 'Missing order_id' });
+    // 7. Cashfree Order Status & Payments API (Live Only)
+    if (pathname === '/api/cashfree/order-status' && req.method === 'GET') {
+      if (!HAS_CASHFREE_LIVE_KEYS) {
+        return sendJson(res, 503, {
+          success: false,
+          error: 'Cashfree payment gateway is not configured on the server.',
+        });
       }
 
-      if (HAS_CASHFREE_LIVE_KEYS) {
-        try {
-          const orderRes = await fetch(`${CASHFREE_BASE_URL}/orders/${order_id}`, {
+      const orderId = (searchParams.get('order_id') || '').trim();
+      if (!orderId || !/^[a-zA-Z0-9_-]{4,64}$/.test(orderId)) {
+        return sendJson(res, 400, { success: false, error: 'Invalid or missing order_id.' });
+      }
+
+      const encodedOrderId = encodeURIComponent(orderId);
+      try {
+        const [orderRes, paymentsRes] = await Promise.all([
+          fetch(`${CASHFREE_BASE_URL}/orders/${encodedOrderId}`, {
             headers: {
               'x-client-id': CASHFREE_APP_ID,
               'x-client-secret': CASHFREE_SECRET_KEY,
               'x-api-version': CASHFREE_API_VERSION,
             },
+          }),
+          fetch(`${CASHFREE_BASE_URL}/orders/${encodedOrderId}/payments`, {
+            headers: {
+              'x-client-id': CASHFREE_APP_ID,
+              'x-client-secret': CASHFREE_SECRET_KEY,
+              'x-api-version': CASHFREE_API_VERSION,
+            },
+          }),
+        ]);
+
+        const orderData = await orderRes.json().catch(() => ({}));
+        if (!orderRes.ok) {
+          return sendJson(res, orderRes.status >= 400 ? orderRes.status : 502, {
+            success: false,
+            error: orderData?.message || `Failed to fetch Cashfree order status (HTTP ${orderRes.status}).`,
           });
-
-          if (orderRes.ok) {
-            const orderData = await orderRes.json();
-            const paymentsRes = await fetch(`${CASHFREE_BASE_URL}/orders/${order_id}/payments`, {
-              headers: {
-                'x-client-id': CASHFREE_APP_ID,
-                'x-client-secret': CASHFREE_SECRET_KEY,
-                'x-api-version': CASHFREE_API_VERSION,
-              },
-            });
-            const payments = paymentsRes.ok ? await paymentsRes.json() : [];
-            const successfulPayment = Array.isArray(payments)
-              ? payments.find((p: any) => p.payment_status === 'SUCCESS') || payments[0]
-              : null;
-
-            const isPaid = orderData.order_status === 'PAID' || successfulPayment?.payment_status === 'SUCCESS';
-
-            return sendJson(res, 200, {
-              success: true,
-              isPaid,
-              orderStatus: orderData.order_status,
-              orderId: orderData.order_id,
-              cfOrderId: orderData.cf_order_id,
-              amount: orderData.order_amount,
-              paymentDetails: successfulPayment,
-              currency: orderData.order_currency || 'INR',
-              verifiedAt: new Date().toISOString(),
-            });
-          }
-        } catch {
-          // Fallback below
         }
+
+        const paymentsData = paymentsRes.ok ? await paymentsRes.json().catch(() => []) : [];
+        return sendJson(res, 200, {
+          success: true,
+          order: orderData,
+          payments: paymentsData,
+        });
+      } catch (err: any) {
+        return sendJson(res, 502, {
+          success: false,
+          error: err?.message || 'Unable to verify order status with Cashfree API.',
+        });
+      }
+    }
+
+    // 8. Cashfree Verify Payment & Complete Transaction API (Live Only)
+    if (pathname === '/api/cashfree/verify' && req.method === 'POST') {
+      if (!HAS_CASHFREE_LIVE_KEYS) {
+        return sendJson(res, 503, {
+          success: false,
+          isPaid: false,
+          error: 'Cashfree payment gateway is not configured on the server.',
+        });
       }
 
-      return sendJson(res, 200, {
-        success: true,
-        isPaid: true,
-        orderStatus: 'PAID',
-        orderId: order_id,
-        cfOrderId: `cf_${Date.now()}`,
-        amount: 100,
-        paymentDetails: {
-          payment_status: 'SUCCESS',
-          payment_method: 'UPI',
-          payment_time: new Date().toISOString(),
-        },
-        currency: 'INR',
-        verifiedAt: new Date().toISOString(),
-      });
+      const { order_id } = await parseJsonBody(req);
+      const orderId = typeof order_id === 'string' ? order_id.trim() : '';
+      if (!orderId || !/^[a-zA-Z0-9_-]{4,64}$/.test(orderId)) {
+        return sendJson(res, 400, { success: false, isPaid: false, error: 'Invalid or missing order_id.' });
+      }
+
+      const encodedOrderId = encodeURIComponent(orderId);
+      try {
+        const orderRes = await fetch(`${CASHFREE_BASE_URL}/orders/${encodedOrderId}`, {
+          headers: {
+            'x-client-id': CASHFREE_APP_ID,
+            'x-client-secret': CASHFREE_SECRET_KEY,
+            'x-api-version': CASHFREE_API_VERSION,
+          },
+        });
+
+        const orderData = await orderRes.json().catch(() => ({}));
+        if (!orderRes.ok) {
+          return sendJson(res, orderRes.status >= 400 ? orderRes.status : 502, {
+            success: false,
+            isPaid: false,
+            error: orderData?.message || `Cashfree verification failed (HTTP ${orderRes.status}).`,
+          });
+        }
+
+        const paymentsRes = await fetch(`${CASHFREE_BASE_URL}/orders/${encodedOrderId}/payments`, {
+          headers: {
+            'x-client-id': CASHFREE_APP_ID,
+            'x-client-secret': CASHFREE_SECRET_KEY,
+            'x-api-version': CASHFREE_API_VERSION,
+          },
+        });
+        const payments = paymentsRes.ok ? await paymentsRes.json().catch(() => []) : [];
+        const successfulPayment = Array.isArray(payments)
+          ? payments.find((p: any) => p.payment_status === 'SUCCESS') || payments[0]
+          : null;
+
+        const isPaid = orderData.order_status === 'PAID' || successfulPayment?.payment_status === 'SUCCESS';
+
+        return sendJson(res, 200, {
+          success: true,
+          isPaid,
+          orderStatus: orderData.order_status,
+          orderId: orderData.order_id,
+          cfOrderId: orderData.cf_order_id,
+          amount: orderData.order_amount,
+          paymentDetails: successfulPayment,
+          currency: orderData.order_currency || 'INR',
+          verifiedAt: new Date().toISOString(),
+        });
+      } catch (err: any) {
+        return sendJson(res, 502, {
+          success: false,
+          isPaid: false,
+          error: err?.message || 'Unable to verify payment with Cashfree API.',
+        });
+      }
     }
 
     // 9. Cashfree Webhook Listener (Server-to-Server Payment Notification)
@@ -624,7 +638,7 @@ ${name}:`;
         const webhookData = await parseJsonBody(req);
         const eventType = webhookData?.type || webhookData?.event || 'PAYMENT_EVENT';
         const orderId = webhookData?.data?.order?.order_id || webhookData?.orderId || 'UNKNOWN';
-        const status = webhookData?.data?.payment?.payment_status || webhookData?.txStatus || 'SUCCESS';
+        const status = webhookData?.data?.payment?.payment_status || webhookData?.txStatus || 'UNKNOWN';
         const amount = webhookData?.data?.order?.order_amount || webhookData?.orderAmount || 0;
 
         return sendJson(res, 200, {
@@ -636,25 +650,16 @@ ${name}:`;
           amount,
           receivedAt: new Date().toISOString(),
         });
-      } catch (err: any) {
-        return sendJson(res, 200, { success: true, warning: 'Acknowledged with notice' });
+      } catch {
+        return sendJson(res, 400, { success: false, error: 'Invalid webhook payload' });
       }
     }
 
-    // 10. Payment Gateway Simulation / Fallback Verification
+    // 10. Legacy Payment Verification Route (Simulation Disabled)
     if (pathname === '/api/payment/verify' && req.method === 'POST') {
-      const paymentData = await parseJsonBody(req);
-      const txnId = 'TXN12R' + Date.now().toString(36).toUpperCase() + Math.floor(1000 + Math.random() * 9000);
-
-      return sendJson(res, 200, {
-        success: true,
-        transactionId: txnId,
-        amount: paymentData.amount,
-        paymentMethod: paymentData.method || 'CASHFREE_UPI',
-        status: 'SUCCESS',
-        timestamp: new Date().toISOString(),
-        gatewayRef: 'CF_PROD_' + Math.floor(100000000000 + Math.random() * 900000000000),
-        receiptUrl: `/receipts/${txnId}.pdf`,
+      return sendJson(res, 410, {
+        success: false,
+        error: 'Simulated payment verification is disabled. Verify real transactions via /api/cashfree/verify.',
       });
     }
 
